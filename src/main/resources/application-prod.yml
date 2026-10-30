@@ -1,0 +1,16 @@
+# 운영용: 비밀값은 Secrets Manager에서 환경변수로 주입한다.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      ssl:
+        enabled: true
+
+logging:
+  level:
+    root: info
