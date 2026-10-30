@@ -1,5 +1,7 @@
 # ubnori-backend
 
+![CI](https://github.com/UbNori/ubnori-backend/actions/workflows/ci.yml/badge.svg)
+
 윱놀이 백엔드 · Spring Boot 4, Java 21, MySQL, Redis, STOMP WebSocket
 
 ## 요구 사항
@@ -39,12 +41,16 @@ docker compose down -v        # 중지 + 데이터 삭제
 | `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST` |
 | `prod` | 운영 | 위와 동일, Redis TLS 사용 |
 
+## CI
+
+PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew build`(포맷 검사, 컴파일, 테스트)를 실행한다. 테스트가 쓰는 MySQL, Redis는 Testcontainers가 띄운다. 실패하면 테스트 리포트가 Actions 화면의 Artifacts(`test-reports`)로 올라온다. PR은 CI가 통과한 뒤에 머지한다.
+
 ## 데이터베이스 마이그레이션 (Flyway)
 
 - 스키마는 `src/main/resources/db/migration/V{번호}__{설명}.sql`로만 바꾼다. **이미 적용된 파일은 수정하지 않고** 새 번호의 파일을 추가한다.
 - 서버가 시작될 때 자동으로 적용된다. JPA는 `ddl-auto: validate`라서 엔티티와 테이블이 다르면 서버가 뜨지 않는다.
 - 회원 테이블 이름은 예약어 충돌을 피하려고 `users`다.
-- 테스트는 Testcontainers로 MySQL 8.4를 띄워 같은 마이그레이션을 검증한다. 첫 실행은 이미지를 받느라 오래 걸린다.
+- 테스트는 Testcontainers로 MySQL 8.4와 Redis 7을 띄워 같은 마이그레이션과 연동을 검증한다. 첫 실행은 이미지를 받느라 오래 걸린다.
 - 로컬 DB를 처음 상태로 되돌리려면 `docker compose down -v` 후 다시 `docker compose up -d --wait`.
 
 ## API 규약
