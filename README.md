@@ -47,6 +47,25 @@ docker compose down -v        # 중지 + 데이터 삭제
 - 테스트는 Testcontainers로 MySQL 8.4를 띄워 같은 마이그레이션을 검증한다. 첫 실행은 이미지를 받느라 오래 걸린다.
 - 로컬 DB를 처음 상태로 되돌리려면 `docker compose down -v` 후 다시 `docker compose up -d --wait`.
 
+## API 규약
+
+**응답 형식** — 모든 API는 `ApiResponse`로 감싸서 응답한다.
+
+```json
+{"success": true,  "data": {"...": "..."}}
+{"success": false, "error": {"code": "INVALID_INPUT", "message": "입력값이 올바르지 않습니다.",
+                             "details": [{"field": "name", "reason": "이름은 필수입니다."}]}}
+```
+
+- 컨트롤러는 `ApiResponse.ok(data)`를 반환한다. 실패는 `throw new BusinessException(에러코드)`로 던지면 `GlobalExceptionHandler`가 알맞은 HTTP 상태와 함께 바꿔 준다.
+- 공통 에러 코드는 `CommonErrorCode`, 도메인별 코드는 각 패키지에서 `ErrorCode`를 구현한 enum으로 만든다 (예: `AuthErrorCode`). `code` 값은 클라이언트가 분기에 쓰므로 한 번 정하면 바꾸지 않는다.
+- 예상하지 못한 예외는 `500 INTERNAL_ERROR`와 고정 문구만 내보내고, 원인은 로그에만 남긴다.
+- 로그인하지 않은 요청은 `401 UNAUTHORIZED`, 권한이 없으면 `403 FORBIDDEN`을 같은 형식으로 받는다.
+
+**요청 추적** — 모든 요청에 `requestId`가 붙어 로그(`[requestId]`)와 응답 헤더 `X-Request-Id`에 나온다. 클라이언트가 `X-Request-Id`를 보내면 (영문·숫자·`_`·`-` 64자 이하) 그대로 쓴다. 요청 로그는 메서드, 경로, 상태, 소요 시간만 남기고 쿼리 스트링·헤더·본문은 남기지 않는다.
+
+**API 문서** — 서버를 띄우고 http://localhost:8080/swagger-ui.html 에서 볼 수 있다. 운영(`prod`)에서는 비활성화된다.
+
 ## 패키지 구조
 
 도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `match`, `ranking`, `admin`, 공통은 `global`.

@@ -14,3 +14,10 @@ spring:
 logging:
   level:
     root: info
+
+# 운영에서는 API 문서를 열지 않는다.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
