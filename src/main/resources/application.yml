@@ -50,3 +50,9 @@ ubnori:
     # 브라우저에서 이 API를 부를 수 있는 프런트 출처. 쉼표로 여러 개를 적고, 와일드카드(*)는 쓸 수 없다.
     # 비어 있으면 다른 출처의 브라우저 요청은 모두 막힌다. 개발·운영 서버는 환경변수로 지정한다.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  storage:
+    # 증명서 같은 비공개 파일을 두는 S3 버킷. 서버는 URL만 발급하고 파일은 브라우저가 S3로 직접 올린다.
+    # 버킷 이름은 환경변수 STORAGE_BUCKET으로만 받는다. 없으면 서버가 뜨지 않는다.
+    bucket: ${STORAGE_BUCKET:}
+    region: ${STORAGE_REGION:ap-northeast-2}
+    upload-url-ttl: 5m

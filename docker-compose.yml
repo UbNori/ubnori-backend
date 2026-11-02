@@ -42,6 +42,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # 증명서 업로드용 S3 대체품(Adobe S3Mock). 서명은 검증하지 않으므로 서명이 맞는지는 테스트로 확인한다.
+  # 파일은 컨테이너를 지우면 사라진다. 버킷은 시작할 때 만들어 둔다.
+  s3:
+    image: adobe/s3mock:5
+    container_name: ubnori-s3
+    restart: unless-stopped
+    ports:
+      - "${S3_PORT:-9090}:9090"
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: ubnori-local
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
 volumes:
   mysql-data:
   redis-data:
