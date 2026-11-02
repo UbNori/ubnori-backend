@@ -1,0 +1,52 @@
+package com.ubnori.verification;
+
+import com.ubnori.global.entity.BaseTimeEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import java.time.LocalDateTime;
+import lombok.AccessLevel;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/** 신청에 붙은 증명서 파일 한 개. 파일 자체는 S3에 있고 여기에는 키와 해시, 파기 일정만 둔다. */
+@Getter
+@Entity
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class VerificationDocument extends BaseTimeEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "verification_request_id", nullable = false)
+    private VerificationRequest verificationRequest;
+
+    @Column(name = "s3_key", nullable = false, length = 500)
+    private String s3Key;
+
+    /** 파일 해시(소문자 16진수 64자). 중복 증명서 탐지에 쓴다. */
+    @Column(length = 64, columnDefinition = "CHAR(64)")
+    private String sha256;
+
+    /** 파기 예정 시각. 심사가 끝나면 정해진다. */
+    private LocalDateTime purgeAt;
+
+    /** 실제로 파기한 시각. null이면 아직 파기하지 않았다. */
+    private LocalDateTime purgedAt;
+
+    @Builder
+    private VerificationDocument(
+            VerificationRequest verificationRequest, String s3Key, String sha256) {
+        this.verificationRequest = verificationRequest;
+        this.s3Key = s3Key;
+        this.sha256 = sha256;
+    }
+}

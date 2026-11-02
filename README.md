@@ -50,6 +50,7 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 - 스키마는 `src/main/resources/db/migration/V{번호}__{설명}.sql`로만 바꾼다. **이미 적용된 파일은 수정하지 않고** 새 번호의 파일을 추가한다.
 - 서버가 시작될 때 자동으로 적용된다. JPA는 `ddl-auto: validate`라서 엔티티와 테이블이 다르면 서버가 뜨지 않는다.
 - 회원 테이블 이름은 예약어 충돌을 피하려고 `users`다.
+- 학적 인증 테이블(`verification_request`, `verification_document`, `admin_audit_log`)은 V2다. 신청은 회원당 여러 건(반려 후 재제출 시 새 신청)이고, **회원당 심사 대기(SUBMITTED) 신청은 하나**만 DB가 허용한다(`pending_user_id` 생성 열의 유일 제약, MySQL에 조건부 유일 인덱스가 없어서).
 - 테스트는 Testcontainers로 MySQL 8.4와 Redis 7을 띄워 같은 마이그레이션과 연동을 검증한다. 첫 실행은 이미지를 받느라 오래 걸린다.
 - 로컬 DB를 처음 상태로 되돌리려면 `docker compose down -v` 후 다시 `docker compose up -d --wait`.
 
@@ -169,7 +170,7 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 
 - 반복 실행 마이그레이션(`R__`)이라 파일을 고치면 다음 기동 때 다시 실행되고, 몇 번 실행해도 결과가 같다. 샘플 학교가 아닌 데이터는 건드리지 않는다.
 - 마스코트 이미지(`/mascots/sample-*.svg`)는 아직 없다. 프런트의 `public/mascots/`나 S3·CloudFront에 올려야 화면에 보인다.
-- **실제 참여 학교는 출시 전에 일반 마이그레이션(`db/migration/V2__...sql`)으로 등록한다.** 학교 목록 같은 기준 데이터는 모든 환경에 같이 들어가야 하기 때문이다.
+- **실제 참여 학교는 출시 전에 일반 마이그레이션(`db/migration/V{다음 번호}__...sql`)으로 등록한다.** 학교 목록 같은 기준 데이터는 모든 환경에 같이 들어가야 하기 때문이다.
 - 테스트는 이 샘플 없이 일반 마이그레이션만 적용한 DB로 돈다.
 
 ## 패키지 구조
