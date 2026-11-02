@@ -21,3 +21,6 @@ ubnori:
     # 로컬 개발 전용 키. 개발·운영 서버는 반드시 JWT_SECRET 환경변수로 따로 만든 값을 쓴다.
     secret: ${JWT_SECRET:local-dev-only-secret-key-do-not-use-in-prod-0123456789}
     cookie-secure: false
+  cors:
+    # Vite 개발 서버의 기본 주소. 다른 주소를 쓰면 CORS_ALLOWED_ORIGINS로 바꾼다.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
