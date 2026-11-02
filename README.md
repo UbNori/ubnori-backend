@@ -87,13 +87,13 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 - 비밀번호: 영문과 숫자를 포함한 8~64자 (영문·숫자·특수문자만). BCrypt로 해시해 저장하며 원문은 저장하거나 로그에 남기지 않는다.
 - 닉네임: 한글·영문·숫자·`_` 2~12자. 이메일과 닉네임은 중복될 수 없다 (`409 EMAIL_ALREADY_EXISTS`, `409 NICKNAME_ALREADY_EXISTS`).
 - 로그인 실패는 이메일이 없든 비밀번호가 틀리든 같은 `401 INVALID_CREDENTIALS`로 응답해 가입 여부를 알 수 없게 한다. 정지된 계정은 `403 ACCOUNT_SUSPENDED`.
-- 학적 인증 전 계정(`PENDING_VERIFICATION` 등)도 로그인할 수 있다. 게임 이용 제한은 이슈 #9에서 한다.
+- 학적 인증 전 계정(`PENDING_VERIFICATION` 등)도 로그인할 수 있다. 무엇을 쓸 수 있는지는 아래 "접근 제어"로 정해진다.
 
 ### 토큰
 
 | | Access 토큰 | Refresh 토큰 |
 | --- | --- | --- |
-| 형태 | JWT (HS256). `sub`=회원 ID, `role`=USER/ADMIN. 이메일·닉네임·계정 상태는 넣지 않는다 | 무작위 문자열(43자), JWT 아님 |
+| 형태 | JWT (HS256). `sub`=회원 ID, `role`=USER/ADMIN(화면 표시용 참고값, 권한 판단에는 쓰지 않는다). 이메일·닉네임·계정 상태는 넣지 않는다 | 무작위 문자열(43자), JWT 아님 |
 | 유효 기간 | 30분 | 14일 |
 | 전달 | 응답 본문 `accessToken`. 클라이언트는 메모리에만 보관한다 | `refresh_token` 쿠키 (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/auth`). 본문에는 없다 |
 | 저장 | 서버에 저장하지 않는다 | Redis에 SHA-256 해시로만 저장 (`refresh:<해시>`) |
@@ -102,6 +102,27 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 - **로그아웃해도 이미 발급된 Access 토큰은 만료(최대 30분)까지 유효하다.** 서버에 저장하지 않는 토큰이라 즉시 폐기할 수 없다. 로그아웃은 Refresh 토큰을 폐기해 더 이상 갱신하지 못하게 한다. 재발급 시점에 정지된 계정은 막힌다.
 - 로그인 전 API(위 표)는 `Authorization` 헤더를 읽지 않는다. 만료된 토큰을 들고 있는 클라이언트도 로그인·재발급을 할 수 있어야 하기 때문이다.
 - 클라이언트(브라우저)는 쿠키를 주고받도록 `credentials: 'include'`로 요청해야 한다.
+
+### 접근 제어
+
+권한은 토큰의 값이 아니라 **요청마다 DB에서 읽은 회원의 역할과 계정 상태**로 판단한다. 그래서 승인·정지·관리자 권한 회수가 토큰을 다시 받지 않아도 **바로** 반영된다. (요청당 기본키 조회 한 번. 부하가 문제가 되면 `AccountAuthenticationConverter`에 짧은 캐시를 둔다.)
+
+| 경로 | 허용 | 거부될 때 |
+| --- | --- | --- |
+| `/api/auth/signup`, `login`, `refresh`, `logout` (POST), 문서, 헬스체크 | 누구나 | - |
+| `/api/verifications/**` (학적 인증 신청·조회) | 정지되지 않은 로그인 회원. 인증 전·심사 중·반려 상태도 포함 | 정지: `ACCOUNT_SUSPENDED` |
+| `/api/admin/**` | **ACTIVE 상태의 관리자(ADMIN)** | 일반 회원·미인증 관리자: `FORBIDDEN`, 정지: `ACCOUNT_SUSPENDED` |
+| **그 밖의 모든 `/api/**`** (게임, 매칭, 랭킹 등) | **학적 인증을 마친(ACTIVE) 회원** | 인증 전: `VERIFICATION_REQUIRED`, 정지: `ACCOUNT_SUSPENDED` |
+
+| 에러 코드 | HTTP | 뜻 | 프런트 처리 |
+| --- | --- | --- | --- |
+| `UNAUTHORIZED` | 401 | 로그인하지 않았거나 토큰이 잘못·만료됨 | 재발급 시도 후 실패하면 로그인 화면 |
+| `VERIFICATION_REQUIRED` | 403 | 학적 인증을 마치지 않음 (인증 전·심사 중·반려) | 인증 상태 화면으로 안내 |
+| `ACCOUNT_SUSPENDED` | 403 | 정지된 계정 | 정지 안내 화면 |
+| `FORBIDDEN` | 403 | 권한 없음 (예: 일반 회원이 관리자 API 호출) | 오류 안내 |
+
+- **새 API는 기본적으로 ACTIVE 회원만 쓸 수 있다.** 목록에 없는 경로도 같다(인증 전 회원에게는 경로가 있는지 없는지도 알려주지 않고 먼저 막는다). 온보딩 중에도 필요한 API는 `SecurityConfig`의 `ONBOARDING_PATHS`에, 로그인 없이 열 API는 `permitAll` 규칙에 추가한다.
+- 관리자 계정은 아직 만드는 API가 없다. DB에서 직접 `role = 'ADMIN'`, `account_status = 'ACTIVE'`로 지정한다.
 
 ### 환경변수
 
