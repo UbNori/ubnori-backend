@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.global.config.SecurityConfig;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.ErrorCode;
@@ -48,6 +49,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Import({
     GlobalExceptionHandler.class,
     SecurityConfig.class,
+    JwtConfig.class,
     RestAuthenticationEntryPoint.class,
     RestAccessDeniedHandler.class,
     RequestLoggingFilter.class,

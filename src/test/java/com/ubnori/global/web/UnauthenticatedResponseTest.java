@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.global.config.SecurityConfig;
 import com.ubnori.global.exception.GlobalExceptionHandler;
 import com.ubnori.global.logging.RequestLoggingFilter;
@@ -21,6 +22,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @Import({
     GlobalExceptionHandler.class,
     SecurityConfig.class,
+    JwtConfig.class,
     RestAuthenticationEntryPoint.class,
     RestAccessDeniedHandler.class,
     RequestLoggingFilter.class,

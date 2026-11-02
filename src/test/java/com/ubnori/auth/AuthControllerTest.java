@@ -9,21 +9,27 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.ubnori.auth.dto.LoginResponse;
+import com.ubnori.auth.dto.AuthResponse;
+import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.token.JwtConfig;
+import com.ubnori.auth.token.RefreshTokenCookies;
 import com.ubnori.global.config.SecurityConfig;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.GlobalExceptionHandler;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
 import com.ubnori.user.AccountStatus;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,6 +40,8 @@ import org.springframework.test.web.servlet.ResultActions;
 @Import({
     GlobalExceptionHandler.class,
     SecurityConfig.class,
+    JwtConfig.class,
+    RefreshTokenCookies.class,
     RestAuthenticationEntryPoint.class,
     RestAccessDeniedHandler.class
 })
@@ -42,6 +50,12 @@ class AuthControllerTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean AuthService authService;
+
+    private static AuthResult authResult() {
+        return new AuthResult(
+                new AuthResponse(1L, "닉네임", AccountStatus.ACTIVE, "access-jwt", "Bearer", 1800),
+                "refresh-raw");
+    }
 
     private ResultActions signup(String body) throws Exception {
         return mvc.perform(
@@ -121,8 +135,7 @@ class AuthControllerTest {
 
     @Test
     void 로그인에_성공하면_200이다() throws Exception {
-        when(authService.login(any()))
-                .thenReturn(new LoginResponse(1L, "닉네임", AccountStatus.ACTIVE));
+        when(authService.login(any())).thenReturn(authResult());
 
         mvc.perform(
                         post("/api/auth/login")
@@ -131,7 +144,54 @@ class AuthControllerTest {
                                         "{\"email\":\"a@example.com\",\"password\":\"password1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.nickname").value("닉네임"))
-                .andExpect(jsonPath("$.data.accountStatus").value("ACTIVE"));
+                .andExpect(jsonPath("$.data.accountStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.accessToken").value("access-jwt"))
+                .andExpect(jsonPath("$.data.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.data.expiresIn").value(1800))
+                // Refresh 토큰은 쿠키로만 내려가고 본문에는 없다.
+                .andExpect(content().string(not(containsString("refresh-raw"))))
+                .andExpect(
+                        header().string(
+                                        HttpHeaders.SET_COOKIE,
+                                        containsString("refresh_token=refresh-raw")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(
+                        header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Strict")))
+                .andExpect(
+                        header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/auth")));
+    }
+
+    @Test
+    void 재발급은_쿠키의_Refresh_토큰으로_새_쿠키를_내려준다() throws Exception {
+        when(authService.refresh("old-refresh")).thenReturn(authResult());
+
+        mvc.perform(post("/api/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").value("access-jwt"))
+                .andExpect(
+                        header().string(
+                                        HttpHeaders.SET_COOKIE,
+                                        containsString("refresh_token=refresh-raw")));
+    }
+
+    @Test
+    void 쿠키가_없는_재발급은_401이고_쿠키를_지운다() throws Exception {
+        when(authService.refresh(null))
+                .thenThrow(new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+
+        mvc.perform(post("/api/auth/refresh"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REFRESH_TOKEN"))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void 로그아웃은_로그인하지_않아도_호출할_수_있고_쿠키를_지운다() throws Exception {
+        mvc.perform(post("/api/auth/logout").cookie(new Cookie("refresh_token", "raw-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+        verify(authService).logout("raw-token");
     }
 
     @Test

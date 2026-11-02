@@ -7,10 +7,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.LoginRequest;
-import com.ubnori.auth.dto.LoginResponse;
 import com.ubnori.auth.dto.SignupRequest;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.token.JwtService;
+import com.ubnori.auth.token.JwtService.AccessToken;
+import com.ubnori.auth.token.RefreshTokenStore;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
@@ -34,16 +37,24 @@ class AuthServiceTest {
     private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
 
     @Mock UserRepository userRepository;
+    @Mock JwtService jwtService;
+    @Mock RefreshTokenStore refreshTokenStore;
 
     AuthService service;
 
     @BeforeEach
     void setUp() {
-        service = new AuthService(userRepository, encoder);
+        service = new AuthService(userRepository, encoder, jwtService, refreshTokenStore);
     }
 
     private static SignupRequest signup(String email, String nickname) {
         return new SignupRequest(email, "password1", nickname);
+    }
+
+    private void stubTokens() {
+        when(jwtService.issueAccessToken(any(User.class)))
+                .thenReturn(new AccessToken("access-jwt", 1800));
+        when(refreshTokenStore.issue(7L)).thenReturn("refresh-raw");
     }
 
     private User storedUser(String rawPassword, AccountStatus status) {
@@ -135,11 +146,16 @@ class AuthServiceTest {
     void 올바른_정보로_로그인하면_회원_요약을_돌려준다() {
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
+        stubTokens();
 
-        LoginResponse response = service.login(new LoginRequest(" User@Example.com ", "password1"));
+        AuthResult result = service.login(new LoginRequest(" User@Example.com ", "password1"));
 
-        assertThat(response.userId()).isEqualTo(7L);
-        assertThat(response.accountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(result.response().userId()).isEqualTo(7L);
+        assertThat(result.response().accountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(result.response().accessToken()).isEqualTo("access-jwt");
+        assertThat(result.response().tokenType()).isEqualTo("Bearer");
+        assertThat(result.response().expiresIn()).isEqualTo(1800);
+        assertThat(result.refreshToken()).isEqualTo("refresh-raw");
     }
 
     @Test
@@ -147,10 +163,11 @@ class AuthServiceTest {
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(
                         Optional.of(storedUser("password1", AccountStatus.PENDING_VERIFICATION)));
+        stubTokens();
 
-        LoginResponse response = service.login(new LoginRequest("user@example.com", "password1"));
+        AuthResult result = service.login(new LoginRequest("user@example.com", "password1"));
 
-        assertThat(response.accountStatus()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
+        assertThat(result.response().accountStatus()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
     }
 
     @Test
@@ -214,6 +231,70 @@ class AuthServiceTest {
                                 .getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_CREDENTIALS);
         verify(userRepository, never()).findByEmail(any());
+    }
+
+    @Test
+    void 로그인에_실패하면_토큰을_발급하지_않는다() {
+        when(userRepository.findByEmail("user@example.com"))
+                .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
+
+        catchBusiness(() -> service.login(new LoginRequest("user@example.com", "wrong-pw1")));
+
+        verify(jwtService, never()).issueAccessToken(any());
+        verify(refreshTokenStore, never()).issue(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void 재발급하면_쓴_토큰을_폐기하고_새_토큰_한_쌍을_발급한다() {
+        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(userRepository.findById(7L))
+                .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
+        stubTokens();
+
+        AuthResult result = service.refresh("old-refresh");
+
+        assertThat(result.refreshToken()).isEqualTo("refresh-raw");
+        assertThat(result.response().accessToken()).isEqualTo("access-jwt");
+        verify(refreshTokenStore).consume("old-refresh");
+    }
+
+    @Test
+    void 쓸_수_없는_Refresh_토큰은_INVALID_REFRESH_TOKEN이다() {
+        when(refreshTokenStore.consume("used-or-fake")).thenReturn(Optional.empty());
+        when(refreshTokenStore.consume(null)).thenReturn(Optional.empty());
+
+        assertThat(catchBusiness(() -> service.refresh("used-or-fake")).getErrorCode())
+                .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        assertThat(catchBusiness(() -> service.refresh(null)).getErrorCode())
+                .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        verify(jwtService, never()).issueAccessToken(any());
+    }
+
+    @Test
+    void 토큰은_유효해도_회원이_사라졌으면_재발급하지_않는다() {
+        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(userRepository.findById(7L)).thenReturn(Optional.empty());
+
+        assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
+                .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
+    }
+
+    @Test
+    void 정지된_계정은_재발급할_수_없다() {
+        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(userRepository.findById(7L))
+                .thenReturn(Optional.of(storedUser("password1", AccountStatus.SUSPENDED)));
+
+        assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
+                .isEqualTo(AuthErrorCode.ACCOUNT_SUSPENDED);
+        verify(jwtService, never()).issueAccessToken(any());
+    }
+
+    @Test
+    void 로그아웃하면_Refresh_토큰을_폐기한다() {
+        service.logout("raw-token");
+
+        verify(refreshTokenStore).revoke("raw-token");
     }
 
     private static BusinessException catchBusiness(Runnable action) {
