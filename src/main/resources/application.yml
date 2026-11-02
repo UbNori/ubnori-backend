@@ -36,3 +36,13 @@ springdoc:
 logging:
   pattern:
     level: "%5p [%X{requestId:-}]"
+
+ubnori:
+  jwt:
+    issuer: ubnori
+    access-token-ttl: 30m
+    refresh-token-ttl: 14d
+    # 서명 키는 환경변수 JWT_SECRET으로만 받는다 (32바이트 이상). 없으면 서버가 뜨지 않는다.
+    secret: ${JWT_SECRET:}
+    # Refresh 쿠키의 Secure 속성. HTTP로 접속하는 로컬에서만 끈다.
+    cookie-secure: true

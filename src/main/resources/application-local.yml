@@ -12,3 +12,9 @@ spring:
 logging:
   level:
     com.ubnori: debug
+
+ubnori:
+  jwt:
+    # 로컬 개발 전용 키. 개발·운영 서버는 반드시 JWT_SECRET 환경변수로 따로 만든 값을 쓴다.
+    secret: ${JWT_SECRET:local-dev-only-secret-key-do-not-use-in-prod-0123456789}
+    cookie-secure: false

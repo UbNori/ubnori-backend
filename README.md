@@ -77,13 +77,43 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | POST | `/api/auth/signup` | 이메일 회원가입. 성공하면 `201`, 계정 상태는 `PENDING_VERIFICATION` |
-| POST | `/api/auth/login` | 이메일 로그인. 토큰 발급은 이슈 #7에서 추가 |
+| POST | `/api/auth/login` | 이메일 로그인. Access 토큰은 본문, Refresh 토큰은 쿠키로 받는다 |
+| POST | `/api/auth/refresh` | Refresh 쿠키로 새 Access·Refresh 토큰을 받는다. 새로고침 후 로그인 상태 복원에도 쓴다 |
+| POST | `/api/auth/logout` | Refresh 토큰을 폐기하고 쿠키를 지운다 |
+
+위 네 개만 로그인 없이 부를 수 있고, 나머지 API는 `Authorization: Bearer <Access 토큰>`이 필요하다.
 
 - 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 저장·비교한다.
 - 비밀번호: 영문과 숫자를 포함한 8~64자 (영문·숫자·특수문자만). BCrypt로 해시해 저장하며 원문은 저장하거나 로그에 남기지 않는다.
 - 닉네임: 한글·영문·숫자·`_` 2~12자. 이메일과 닉네임은 중복될 수 없다 (`409 EMAIL_ALREADY_EXISTS`, `409 NICKNAME_ALREADY_EXISTS`).
 - 로그인 실패는 이메일이 없든 비밀번호가 틀리든 같은 `401 INVALID_CREDENTIALS`로 응답해 가입 여부를 알 수 없게 한다. 정지된 계정은 `403 ACCOUNT_SUSPENDED`.
 - 학적 인증 전 계정(`PENDING_VERIFICATION` 등)도 로그인할 수 있다. 게임 이용 제한은 이슈 #9에서 한다.
+
+### 토큰
+
+| | Access 토큰 | Refresh 토큰 |
+| --- | --- | --- |
+| 형태 | JWT (HS256). `sub`=회원 ID, `role`=USER/ADMIN. 이메일·닉네임·계정 상태는 넣지 않는다 | 무작위 문자열(43자), JWT 아님 |
+| 유효 기간 | 30분 | 14일 |
+| 전달 | 응답 본문 `accessToken`. 클라이언트는 메모리에만 보관한다 | `refresh_token` 쿠키 (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/auth`). 본문에는 없다 |
+| 저장 | 서버에 저장하지 않는다 | Redis에 SHA-256 해시로만 저장 (`refresh:<해시>`) |
+
+- **재발급할 때마다 교체한다.** Refresh 토큰은 한 번만 쓸 수 있다. 쓰는 순간(Redis `GETDEL`, 원자적) 폐기되고 새 토큰이 내려가므로, 같은 토큰으로 동시에 두 번 요청해도 한쪽만 성공한다. 쓸 수 없는 토큰으로 요청하면 `401 INVALID_REFRESH_TOKEN`과 함께 쿠키가 지워진다.
+- **로그아웃해도 이미 발급된 Access 토큰은 만료(최대 30분)까지 유효하다.** 서버에 저장하지 않는 토큰이라 즉시 폐기할 수 없다. 로그아웃은 Refresh 토큰을 폐기해 더 이상 갱신하지 못하게 한다. 재발급 시점에 정지된 계정은 막힌다.
+- 로그인 전 API(위 표)는 `Authorization` 헤더를 읽지 않는다. 만료된 토큰을 들고 있는 클라이언트도 로그인·재발급을 할 수 있어야 하기 때문이다.
+- 클라이언트(브라우저)는 쿠키를 주고받도록 `credentials: 'include'`로 요청해야 한다.
+
+### 환경변수
+
+| 이름 | 용도 |
+| --- | --- |
+| `JWT_SECRET` | Access 토큰 서명 키. **32바이트 이상**, 없거나 짧으면 서버가 뜨지 않는다. `local` 프로파일에는 개발용 기본값이 있다. 개발·운영 서버는 따로 만든 값을 쓴다 |
+
+```bash
+openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
+```
+
+키를 바꾸면 이미 발급된 Access 토큰이 모두 무효가 된다(Refresh 토큰은 영향 없음).
 
 ## 패키지 구조
 

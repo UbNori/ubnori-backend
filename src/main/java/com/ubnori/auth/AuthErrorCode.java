@@ -8,7 +8,9 @@ public enum AuthErrorCode implements ErrorCode {
     NICKNAME_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
     /** 이메일이 없는 경우와 비밀번호가 틀린 경우를 구분하지 않는다. 가입 여부를 알아내는 데 쓰이지 않도록 하기 위해서다. */
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 올바르지 않습니다."),
-    ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다.");
+    ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
+    /** 없거나, 만료됐거나, 이미 사용한 Refresh 토큰. 원인을 구분해 알려주지 않는다. */
+    INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "로그인이 만료되었습니다. 다시 로그인해 주세요.");
 
     private final HttpStatus status;
     private final String message;

@@ -1,9 +1,12 @@
 package com.ubnori.auth;
 
+import com.ubnori.auth.dto.AuthResponse;
+import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.LoginRequest;
-import com.ubnori.auth.dto.LoginResponse;
 import com.ubnori.auth.dto.SignupRequest;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.token.JwtService;
+import com.ubnori.auth.token.RefreshTokenStore;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
@@ -15,7 +18,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
 @Service
@@ -26,13 +28,21 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final RefreshTokenStore refreshTokenStore;
 
     /** 없는 이메일로 로그인할 때도 해시 비교를 한 번 하게 해, 응답 시간으로 가입 여부를 알아내지 못하게 한다. */
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            RefreshTokenStore refreshTokenStore) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.refreshTokenStore = refreshTokenStore;
         this.dummyHash = passwordEncoder.encode("ubnori-dummy-password");
     }
 
@@ -72,8 +82,7 @@ public class AuthService {
         return SignupResponse.from(user);
     }
 
-    @Transactional(readOnly = true)
-    public LoginResponse login(LoginRequest request) {
+    public AuthResult login(LoginRequest request) {
         if (request.password().getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
             throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
         }
@@ -91,7 +100,40 @@ public class AuthService {
             throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
         }
         log.info("로그인 userId={}", user.getId());
-        return LoginResponse.from(user);
+        return issueTokens(user);
+    }
+
+    /**
+     * Refresh 토큰으로 새 토큰 한 쌍을 발급한다. 쓴 토큰은 그 자리에서 폐기되므로(재사용 불가) 응답으로 새 Refresh 토큰이 함께 내려간다. 사이에 정지된
+     * 계정은 여기서 막힌다.
+     */
+    public AuthResult refresh(String refreshToken) {
+        Long userId =
+                refreshTokenStore
+                        .consume(refreshToken)
+                        .orElseThrow(
+                                () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+        User user =
+                userRepository
+                        .findById(userId)
+                        .orElseThrow(
+                                () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+        if (user.getAccountStatus() == AccountStatus.SUSPENDED) {
+            throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
+        }
+        log.info("토큰 재발급 userId={}", user.getId());
+        return issueTokens(user);
+    }
+
+    /** 이 기기의 Refresh 토큰을 폐기한다. 이미 만료됐거나 없는 토큰이어도 성공으로 처리한다. */
+    public void logout(String refreshToken) {
+        refreshTokenStore.revoke(refreshToken);
+    }
+
+    private AuthResult issueTokens(User user) {
+        JwtService.AccessToken accessToken = jwtService.issueAccessToken(user);
+        String refreshToken = refreshTokenStore.issue(user.getId());
+        return new AuthResult(AuthResponse.of(user, accessToken), refreshToken);
     }
 
     private static String normalizeEmail(String email) {
