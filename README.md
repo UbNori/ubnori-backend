@@ -136,6 +136,23 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 
 키를 바꾸면 이미 발급된 Access 토큰이 모두 무효가 된다(Refresh 토큰은 영향 없음).
 
+## CORS (프런트 연동)
+
+프런트와 API는 주소(출처)가 달라서, 허용한 프런트 출처만 브라우저에서 `/api/**`를 부를 수 있게 한다. 쿠키(Refresh 토큰)를 주고받기 때문에 모든 출처를 허용(`*`)할 수 없고 출처를 정확히 나열한다.
+
+| 환경변수 | 용도 |
+| --- | --- |
+| `CORS_ALLOWED_ORIGINS` | 허용할 프런트 출처. 쉼표로 여러 개 (`https://app.example.com,https://admin.example.com`). `local`은 기본값 `http://localhost:5173`(Vite 개발 서버). **개발·운영 서버는 반드시 지정한다.** 비어 있으면 다른 출처의 브라우저 요청이 모두 막힌다(서버는 경고 로그를 남긴다) |
+
+- 출처는 `스킴://호스트[:포트]`만 적는다. 와일드카드(`*`, `https://*.example.com`), 끝 슬래시, 경로가 있으면 **서버가 뜨지 않는다.** 포트·스킴·도메인 하나라도 다르면 다른 출처다(`http://localhost:5174`, `https://localhost:5173`는 허용되지 않는다).
+- 허용 범위: 메서드 `GET POST PUT PATCH DELETE OPTIONS`, 요청 헤더 `Authorization`, `Content-Type`, `X-Request-Id`, 쿠키 포함, 사전 요청 결과 1시간 캐시. 응답 헤더 `X-Request-Id`는 프런트가 읽을 수 있다. `/api/**`에만 적용된다.
+- 로그인 전에 브라우저가 먼저 보내는 사전 요청(`OPTIONS`)은 인증 없이 통과하고, `401`·`403` 응답에도 CORS 헤더가 붙는다. 허용되지 않은 출처는 `403 Invalid CORS request`(JSON이 아닌 문장)로 막힌다.
+
+**프런트 주의**
+- 쿠키를 주고받도록 요청한다: `fetch(url, { credentials: 'include' })`, axios는 `withCredentials: true`.
+- Refresh 쿠키는 `SameSite=Strict`라서 프런트와 API가 **같은 사이트**(예: `localhost` ↔ `localhost`, `app.ubnori.com` ↔ `api.ubnori.com`)일 때만 전송된다. 배포 도메인은 이 조건에 맞춘다.
+- 배포 후 ALB 뒤에서 같은 출처 요청(예: 개발 서버의 Swagger UI)이 `403 Invalid CORS request`로 막히면, 서버가 `X-Forwarded-Proto`를 읽지 못해 스킴을 `http`로 오인한 것이다. 그때 인프라 쪽에서 전달 헤더 설정을 확인한다.
+
 ## 학교 API
 
 | 메서드 | 경로 | 설명 |

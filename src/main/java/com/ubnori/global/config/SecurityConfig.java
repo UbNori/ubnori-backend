@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -62,6 +63,8 @@ public class SecurityConfig {
                 // 세션·쿠키로 인증하지 않는 토큰 기반 API라서 CSRF 보호는 끈다.
                 // Refresh 쿠키는 SameSite=Strict에 /api/auth 경로로만 보내고, 그 쿠키로 하는 일은 토큰 재발급과 로그아웃뿐이다.
                 .csrf(AbstractHttpConfigurer::disable)
+                // CorsConfig의 설정을 쓴다. 인증 검사보다 먼저 적용되어 사전 요청(OPTIONS)은 인증 없이 통과한다.
+                .cors(Customizer.withDefaults())
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

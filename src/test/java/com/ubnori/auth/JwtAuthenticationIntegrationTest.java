@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -139,6 +140,41 @@ class JwtAuthenticationIntegrationTest {
                         "Path=/api/auth",
                         "Max-Age=1209600");
         assertThat(s.refreshToken()).hasSizeGreaterThanOrEqualTo(43);
+    }
+
+    @Test
+    void 프런트_출처에서_로그인하면_쿠키와_함께_CORS_헤더가_내려간다() throws Exception {
+        json(
+                        "/api/auth/signup",
+                        "{\"email\":\"cors1@example.com\",\"password\":\"password1\",\"nickname\":\"교차출처\"}")
+                .andExpect(status().isCreated());
+
+        // local 프로파일의 기본 허용 출처(Vite 개발 서버)에서 보낸 로그인 요청
+        mvc.perform(
+                        post("/api/auth/login")
+                                .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"email\":\"cors1@example.com\",\"password\":\"password1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(
+                        header().string(
+                                        HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN,
+                                        "http://localhost:5173"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"))
+                .andExpect(
+                        header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=")));
+
+        // 사전 요청도 로그인 없이 통과한다.
+        mvc.perform(
+                        options("/api/auth/refresh")
+                                .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+                                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                .andExpect(status().isOk())
+                .andExpect(
+                        header().string(
+                                        HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN,
+                                        "http://localhost:5173"));
     }
 
     @Test

@@ -46,3 +46,7 @@ ubnori:
     secret: ${JWT_SECRET:}
     # Refresh 쿠키의 Secure 속성. HTTP로 접속하는 로컬에서만 끈다.
     cookie-secure: true
+  cors:
+    # 브라우저에서 이 API를 부를 수 있는 프런트 출처. 쉼표로 여러 개를 적고, 와일드카드(*)는 쓸 수 없다.
+    # 비어 있으면 다른 출처의 브라우저 요청은 모두 막힌다. 개발·운영 서버는 환경변수로 지정한다.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
