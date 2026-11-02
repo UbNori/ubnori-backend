@@ -2,6 +2,7 @@ package com.ubnori.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -108,6 +109,12 @@ class JwtAuthenticationIntegrationTest {
                 String.valueOf(access), refresh, setCookie, body, ((Number) userId).longValue());
     }
 
+    /** 학적 인증을 마친 회원으로 바꾼다. 테스트가 한 트랜잭션이라 JPA 캐시를 비워 바뀐 값이 읽히게 한다. */
+    private void activate(Long userId) {
+        jdbc.update("UPDATE users SET account_status = 'ACTIVE' WHERE id = ?", userId);
+        entityManager.clear();
+    }
+
     private ResultActions refresh(String refreshToken) throws Exception {
         return refreshToken == null
                 ? mvc.perform(post("/api/auth/refresh"))
@@ -135,13 +142,15 @@ class JwtAuthenticationIntegrationTest {
     }
 
     @Test
-    void Access_토큰으로_보호된_API를_호출할_수_있고_역할이_권한으로_바뀐다() throws Exception {
+    void Access_토큰으로_보호된_API를_호출할_수_있고_역할과_상태가_권한으로_바뀐다() throws Exception {
         Session s = signupAndLogin("flow2@example.com", "흐름둘");
+        activate(s.userId());
 
         mvc.perform(get("/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + s.accessToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value(String.valueOf(s.userId())))
-                .andExpect(jsonPath("$.data.authorities[0]").value("ROLE_USER"));
+                .andExpect(jsonPath("$.data.authorities", hasItem("ROLE_USER")))
+                .andExpect(jsonPath("$.data.authorities", hasItem("STATUS_ACTIVE")));
     }
 
     @Test
@@ -198,6 +207,7 @@ class JwtAuthenticationIntegrationTest {
     @Test
     void 재발급하면_새_토큰_한_쌍이_나오고_쓴_Refresh_토큰은_다시_쓸_수_없다() throws Exception {
         Session first = signupAndLogin("flow4@example.com", "흐름넷");
+        activate(first.userId());
 
         Session second =
                 session(refresh(first.refreshToken()).andExpect(status().isOk()).andReturn());

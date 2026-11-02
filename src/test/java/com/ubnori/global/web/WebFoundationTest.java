@@ -20,6 +20,7 @@ import com.ubnori.global.logging.RequestLoggingFilter;
 import com.ubnori.global.response.ApiResponse;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
+import com.ubnori.user.UserRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -32,6 +33,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,10 +58,13 @@ import org.springframework.web.bind.annotation.RestController;
     WebFoundationTest.ProbeController.class,
     WebFoundationTest.BuiltInValidationController.class
 })
-@WithMockUser
+@WithMockUser(authorities = {"ROLE_USER", "STATUS_ACTIVE"})
 class WebFoundationTest {
 
     @Autowired MockMvc mvc;
+
+    /** 보안 설정이 요청마다 회원을 조회하므로 저장소를 대역으로 둔다. 이 테스트는 이미 로그인한 것으로 가정한다. */
+    @MockitoBean UserRepository userRepository;
 
     enum ProbeError implements ErrorCode {
         PROBE_CONFLICT_CASE;

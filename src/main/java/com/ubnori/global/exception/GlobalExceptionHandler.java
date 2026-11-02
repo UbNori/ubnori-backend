@@ -2,6 +2,7 @@ package com.ubnori.global.exception;
 
 import com.ubnori.global.response.ApiResponse;
 import com.ubnori.global.response.ApiResponse.FieldViolation;
+import com.ubnori.global.security.AccessDeniedCodes;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
 import java.util.ArrayList;
@@ -58,7 +59,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException e) {
-        return respond(CommonErrorCode.FORBIDDEN);
+        return respond(AccessDeniedCodes.of(e));
     }
 
     @ExceptionHandler(AuthenticationException.class)

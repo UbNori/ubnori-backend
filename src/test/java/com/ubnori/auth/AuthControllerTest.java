@@ -24,6 +24,7 @@ import com.ubnori.global.exception.GlobalExceptionHandler;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
 import com.ubnori.user.AccountStatus;
+import com.ubnori.user.UserRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +51,8 @@ class AuthControllerTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean AuthService authService;
+
+    @MockitoBean UserRepository userRepository;
 
     private static AuthResult authResult() {
         return new AuthResult(

@@ -1,8 +1,10 @@
 package com.ubnori.global.config;
 
-import com.ubnori.auth.token.JwtService;
+import com.ubnori.global.security.AccountAccess;
+import com.ubnori.global.security.AccountAuthenticationConverter;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
+import com.ubnori.user.UserRepository;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -13,8 +15,6 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
@@ -40,6 +40,10 @@ public class SecurityConfig {
         "/api/auth/signup", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"
     };
 
+    /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
+    private static final String[] ONBOARDING_PATHS = {"/api/verifications/**"};
+
+    private final UserRepository userRepository;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
 
@@ -64,8 +68,14 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_PATHS)
                                         .permitAll()
+                                        .requestMatchers("/api/admin/**")
+                                        .access(AccountAccess.admin())
+                                        // 온보딩: 학적 인증 전·심사 중·반려 상태에서도 써야 하는 API
+                                        .requestMatchers(ONBOARDING_PATHS)
+                                        .access(AccountAccess.signedIn())
+                                        // 그 밖의 모든 API(게임, 랭킹 등)는 인증을 마친 회원만. 새 API는 기본적으로 여기에 걸린다.
                                         .anyRequest()
-                                        .authenticated())
+                                        .access(AccountAccess.active()))
                 .oauth2ResourceServer(
                         oauth2 ->
                                 oauth2.bearerTokenResolver(bearerTokenResolver())
@@ -96,13 +106,8 @@ public class SecurityConfig {
                         : delegate.resolve(request);
     }
 
-    /** 토큰의 role 클레임(USER, ADMIN)을 ROLE_USER, ROLE_ADMIN 권한으로 바꾼다. 토큰의 sub(회원 ID)가 사용자 이름이 된다. */
-    private JwtAuthenticationConverter jwtAuthenticationConverter() {
-        JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
-        authorities.setAuthoritiesClaimName(JwtService.ROLE_CLAIM);
-        authorities.setAuthorityPrefix("ROLE_");
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(authorities);
-        return converter;
+    /** 토큰이 유효하면 회원의 역할·계정 상태를 DB에서 읽어 권한으로 만든다. */
+    private AccountAuthenticationConverter jwtAuthenticationConverter() {
+        return new AccountAuthenticationConverter(userRepository);
     }
 }

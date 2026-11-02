@@ -11,10 +11,12 @@ import com.ubnori.global.exception.GlobalExceptionHandler;
 import com.ubnori.global.logging.RequestLoggingFilter;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
+import com.ubnori.user.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** 로그인하지 않은 요청은 보호된 경로에서 공통 형식의 401을 받는다. */
@@ -31,6 +33,8 @@ import org.springframework.test.web.servlet.MockMvc;
 class UnauthenticatedResponseTest {
 
     @Autowired MockMvc mvc;
+
+    @MockitoBean UserRepository userRepository;
 
     @Test
     void 로그인하지_않으면_401을_공통_형식으로_받는다() throws Exception {

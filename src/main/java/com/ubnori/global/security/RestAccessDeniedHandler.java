@@ -1,6 +1,6 @@
 package com.ubnori.global.security;
 
-import com.ubnori.global.exception.CommonErrorCode;
+import com.ubnori.global.exception.ErrorCode;
 import com.ubnori.global.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -12,7 +12,7 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
-/** 로그인은 했지만 권한이 없는 요청에 403을 공통 형식으로 응답한다. */
+/** 로그인은 했지만 접근할 수 없는 요청에 403을 공통 형식으로 응답한다. 거부 이유(정지, 인증 필요, 권한 없음)를 에러 코드로 구분한다. */
 @Component
 @RequiredArgsConstructor
 public class RestAccessDeniedHandler implements AccessDeniedHandler {
@@ -25,9 +25,10 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
             HttpServletResponse response,
             AccessDeniedException accessDeniedException)
             throws IOException {
-        response.setStatus(CommonErrorCode.FORBIDDEN.status().value());
+        ErrorCode errorCode = AccessDeniedCodes.of(accessDeniedException);
+        response.setStatus(errorCode.status().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
-        objectMapper.writeValue(response.getWriter(), ApiResponse.fail(CommonErrorCode.FORBIDDEN));
+        objectMapper.writeValue(response.getWriter(), ApiResponse.fail(errorCode));
     }
 }
