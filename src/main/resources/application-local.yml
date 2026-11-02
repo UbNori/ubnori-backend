@@ -24,3 +24,9 @@ ubnori:
   cors:
     # Vite 개발 서버의 기본 주소. 다른 주소를 쓰면 CORS_ALLOWED_ORIGINS로 바꾼다.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  storage:
+    # docker-compose의 S3Mock. 로컬 전용 가짜 키이고, 개발·운영은 endpoint·키 없이 AWS 기본 자격 증명(역할)을 쓴다.
+    bucket: ubnori-local
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:9090}
+    access-key: local-dev-access-key
+    secret-key: local-dev-secret-key

@@ -12,7 +12,7 @@
 ## 자주 쓰는 명령
 
 ```bash
-docker compose up -d --wait   # 로컬 MySQL(3307), Redis(6379) 시작
+docker compose up -d --wait   # 로컬 MySQL(3307), Redis(6379), S3Mock(9090) 시작
 docker compose down           # 중지 (데이터 유지)
 docker compose down -v        # 중지 + 데이터 삭제
 ./gradlew build            # 포맷 검사 + 컴파일 + 테스트
@@ -27,10 +27,12 @@ docker compose down -v        # 중지 + 데이터 삭제
 | --- | --- | --- | --- |
 | MySQL | `mysql:8.4` | **3307** | DB `ubnori`, 사용자·비밀번호 기본값 `ubnori` |
 | Redis | `redis:7-alpine` | 6379 | 비밀번호 없음 |
+| S3Mock | `adobe/s3mock:5` | 9090 | 버킷 `ubnori-local`(시작할 때 만든다), 키는 아무 값이나 된다 |
 
 - MySQL은 컴퓨터에 이미 설치된 MySQL(3306)과 겹치지 않게 3307로 열었다. `DB_PORT` 환경변수로 바꿀 수 있다.
 - 데이터는 Docker 볼륨(`mysql-data`, `redis-data`)에 남는다.
 - 접속 정보를 바꾸려면 루트에 `.env`를 만들어 `DB_USERNAME`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `DB_PORT`를 적는다 (커밋하지 않는다).
+- S3Mock은 증명서 업로드용 S3 대체품이다. **서명을 검증하지 않고**(서명이 맞는지는 테스트로 확인한다), 올린 파일은 컨테이너를 지우면 사라진다. 브라우저(localhost:5173)에서 직접 올릴 수 있도록 CORS를 허용한다. 포트는 `S3_PORT`로 바꾼다.
 - 서버 확인: `./gradlew bootRun` 후 `curl localhost:8080/actuator/health`
 
 ## 프로파일
@@ -38,7 +40,7 @@ docker compose down -v        # 중지 + 데이터 삭제
 | 프로파일 | 용도 | 접속 정보 |
 | --- | --- | --- |
 | `local` (기본) | 로컬 개발 | docker-compose의 MySQL(3307)·Redis(6379), `DB_USERNAME`/`DB_PASSWORD` 기본값 `ubnori` |
-| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST` |
+| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `STORAGE_BUCKET` |
 | `prod` | 운영 | 위와 동일, Redis TLS 사용 |
 
 ## CI
@@ -153,6 +155,25 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 - 쿠키를 주고받도록 요청한다: `fetch(url, { credentials: 'include' })`, axios는 `withCredentials: true`.
 - Refresh 쿠키는 `SameSite=Strict`라서 프런트와 API가 **같은 사이트**(예: `localhost` ↔ `localhost`, `app.ubnori.com` ↔ `api.ubnori.com`)일 때만 전송된다. 배포 도메인은 이 조건에 맞춘다.
 - 배포 후 ALB 뒤에서 같은 출처 요청(예: 개발 서버의 Swagger UI)이 `403 Invalid CORS request`로 막히면, 서버가 `X-Forwarded-Proto`를 읽지 못해 스킴을 `http`로 오인한 것이다. 그때 인프라 쪽에서 전달 헤더 설정을 확인한다.
+
+## 증명서 업로드 (S3)
+
+증명서는 **서버를 거치지 않고** 브라우저가 S3에 직접 올린다. 서버는 서명된 업로드 URL만 만들어 준다.
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/api/verifications/upload-url` | 업로드 URL 발급. 정지되지 않은 로그인 회원이면 된다(인증 전·심사 중·반려 포함) |
+
+요청 `{"contentType": "application/pdf", "sizeBytes": 123456}` → 응답 `data`:
+
+- `uploadUrl`: 이 주소로 `PUT` 요청을 보내 파일을 올린다. **5분간** 유효하다.
+- `headers`: PUT 요청에 **그대로 실어야 하는** 헤더(`Content-Type`). 다르면 S3가 거절한다. `Content-Length`는 브라우저가 파일 크기로 자동으로 붙인다.
+- `key`: 올린 파일의 저장 키(`verifications/{회원 번호}/{무작위 UUID}.{pdf|jpg|png}`). 인증 신청 때 서버에 알려 준다.
+- `expiresAt`: URL 만료 시각.
+
+- **PDF, JPG, PNG만, 10MB 이하.** 종류와 크기를 서명에 묶어서, 요청과 다른 파일을 올리면 S3가 거절한다. 검증에 실패하면 `400 INVALID_INPUT`과 필드별 사유(`contentType`, `sizeBytes`)가 내려간다.
+- 설정: `STORAGE_BUCKET`(버킷 이름, **필수** — 없으면 서버가 뜨지 않는다. `local`은 `ubnori-local`), `STORAGE_REGION`(기본 `ap-northeast-2`). 개발·운영은 `endpoint`와 키 없이 AWS 기본 자격 증명(서버에 붙인 IAM 역할)으로 서명한다. 그 역할에는 이 버킷의 `s3:PutObject` 권한이 있어야 한다.
+- **S3 버킷 쪽에서 해야 할 일(인프라)**: 브라우저가 직접 올리려면 버킷에 프런트 출처를 허용하는 CORS 설정(`PUT`, `Content-Type` 헤더)이 필요하고, 업로드만 하고 인증 신청을 하지 않은 파일이 쌓이지 않도록 `verifications/` 아래 오래된 객체를 지우는 수명 주기 규칙이 필요하다.
 
 ## 학교 API
 

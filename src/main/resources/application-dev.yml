@@ -12,6 +12,11 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
 
+ubnori:
+  storage:
+    # 개발 서버는 AWS의 실제 S3를 쓴다. 버킷은 STORAGE_BUCKET, 자격 증명은 서버의 역할(IAM)로 받는다.
+    bucket: ${STORAGE_BUCKET}
+
 logging:
   level:
     com.ubnori: debug

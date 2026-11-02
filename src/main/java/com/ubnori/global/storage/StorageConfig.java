@@ -1,0 +1,44 @@
+package com.ubnori.global.storage;
+
+import java.net.URI;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+
+@Configuration
+@EnableConfigurationProperties(StorageProperties.class)
+public class StorageConfig {
+
+    /**
+     * 서명된 URL을 만드는 도구. 서명은 이 서버 안에서 계산하므로 S3에 연결하지 않고, 파일 전송은 브라우저가 URL로 S3에 직접 한다. 서버가 내려갈 때 자원을
+     * 닫는다.
+     */
+    @Bean(destroyMethod = "close")
+    public S3Presigner s3Presigner(StorageProperties properties) {
+        AwsCredentialsProvider credentials =
+                properties.hasStaticCredentials()
+                        ? StaticCredentialsProvider.create(
+                                AwsBasicCredentials.create(
+                                        properties.accessKey(), properties.secretKey()))
+                        : DefaultCredentialsProvider.builder().build();
+        S3Presigner.Builder builder =
+                S3Presigner.builder()
+                        .region(Region.of(properties.region()))
+                        .credentialsProvider(credentials);
+        URI endpoint = properties.endpoint();
+        if (endpoint != null) {
+            // S3Mock 같은 대체품은 버킷 이름을 주소의 일부(host/bucket/key)로 받는다.
+            builder.endpointOverride(endpoint)
+                    .serviceConfiguration(
+                            S3Configuration.builder().pathStyleAccessEnabled(true).build());
+        }
+        return builder.build();
+    }
+}
