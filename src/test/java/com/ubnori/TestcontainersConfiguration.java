@@ -3,6 +3,7 @@ package com.ubnori;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -17,6 +18,12 @@ public class TestcontainersConfiguration {
     @ServiceConnection
     MySQLContainer mysqlContainer() {
         return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+    }
+
+    /** 테스트는 개발용 임시 데이터(db/seed-sample) 없이 일반 마이그레이션만 적용한다. 개발 프로파일 설정보다 우선한다. */
+    @Bean
+    DynamicPropertyRegistrar flywayLocations() {
+        return registry -> registry.add("spring.flyway.locations", () -> "classpath:db/migration");
     }
 
     @Bean

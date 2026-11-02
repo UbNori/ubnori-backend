@@ -1,5 +1,8 @@
 # 개발 서버용: 접속 정보는 모두 환경변수로 받는다.
 spring:
+  flyway:
+    # 개발용 임시 학교 데이터(db/seed-sample)는 이 프로파일에서만 적용한다.
+    locations: classpath:db/migration,classpath:db/seed-sample
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
