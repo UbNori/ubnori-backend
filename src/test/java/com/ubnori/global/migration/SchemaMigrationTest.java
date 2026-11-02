@@ -17,7 +17,7 @@ class SchemaMigrationTest {
     @Autowired JdbcTemplate jdbc;
 
     @Test
-    void V1_마이그레이션이_적용되고_핵심_테이블이_만들어진다() {
+    void 마이그레이션이_적용되고_핵심_테이블이_만들어진다() {
         List<String> tables =
                 jdbc.queryForList(
                         "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()",
@@ -25,13 +25,20 @@ class SchemaMigrationTest {
 
         assertThat(tables)
                 .containsExactlyInAnyOrder(
-                        "university", "mascot", "users", "social_account", "flyway_schema_history");
+                        "university",
+                        "mascot",
+                        "users",
+                        "social_account",
+                        "verification_request",
+                        "verification_document",
+                        "admin_audit_log",
+                        "flyway_schema_history");
 
-        Integer applied =
-                jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1' AND success = 1",
-                        Integer.class);
-        assertThat(applied).isEqualTo(1);
+        List<String> applied =
+                jdbc.queryForList(
+                        "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank",
+                        String.class);
+        assertThat(applied).containsExactly("1", "2");
     }
 
     @Test
