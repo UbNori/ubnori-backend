@@ -5,9 +5,12 @@ import com.ubnori.global.security.RestAuthenticationEntryPoint;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
@@ -25,8 +28,16 @@ public class SecurityConfig {
         "/swagger-ui/**"
     };
 
+    private static final String[] PUBLIC_AUTH_PATHS = {"/api/auth/signup", "/api/auth/login"};
+
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
+
+    /** 비밀번호는 BCrypt로 해시해 저장한다. 해시는 60자라 password_hash(100자) 컬럼에 들어간다. */
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
 
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http) {
@@ -39,6 +50,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(
                         auth ->
                                 auth.requestMatchers(PUBLIC_PATHS)
+                                        .permitAll()
+                                        .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_PATHS)
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated())

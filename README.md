@@ -72,6 +72,19 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 
 **API 문서** — 서버를 띄우고 http://localhost:8080/swagger-ui.html 에서 볼 수 있다. 운영(`prod`)에서는 비활성화된다.
 
+## 인증 API (이메일)
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/api/auth/signup` | 이메일 회원가입. 성공하면 `201`, 계정 상태는 `PENDING_VERIFICATION` |
+| POST | `/api/auth/login` | 이메일 로그인. 토큰 발급은 이슈 #7에서 추가 |
+
+- 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 저장·비교한다.
+- 비밀번호: 영문과 숫자를 포함한 8~64자 (영문·숫자·특수문자만). BCrypt로 해시해 저장하며 원문은 저장하거나 로그에 남기지 않는다.
+- 닉네임: 한글·영문·숫자·`_` 2~12자. 이메일과 닉네임은 중복될 수 없다 (`409 EMAIL_ALREADY_EXISTS`, `409 NICKNAME_ALREADY_EXISTS`).
+- 로그인 실패는 이메일이 없든 비밀번호가 틀리든 같은 `401 INVALID_CREDENTIALS`로 응답해 가입 여부를 알 수 없게 한다. 정지된 계정은 `403 ACCOUNT_SUSPENDED`.
+- 학적 인증 전 계정(`PENDING_VERIFICATION` 등)도 로그인할 수 있다. 게임 이용 제한은 이슈 #9에서 한다.
+
 ## 패키지 구조
 
 도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `match`, `ranking`, `admin`, 공통은 `global`.
