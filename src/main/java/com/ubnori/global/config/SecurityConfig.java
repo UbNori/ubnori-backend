@@ -40,6 +40,9 @@ public class SecurityConfig {
         "/api/auth/signup", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"
     };
 
+    /** 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 조회 API. GET으로만 열려 있다. */
+    private static final String[] PUBLIC_GET_PATHS = {"/api/universities"};
+
     /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
     private static final String[] ONBOARDING_PATHS = {"/api/verifications/**"};
 
@@ -68,6 +71,8 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_PATHS)
                                         .permitAll()
+                                        .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS)
+                                        .permitAll()
                                         .requestMatchers("/api/admin/**")
                                         .access(AccountAccess.admin())
                                         // 온보딩: 학적 인증 전·심사 중·반려 상태에서도 써야 하는 API
@@ -93,17 +98,21 @@ public class SecurityConfig {
     }
 
     /**
-     * 로그인 전 인증 API에서는 Authorization 헤더를 읽지 않는다. 만료된 토큰을 들고 있는 클라이언트가 로그인이나 재발급을 요청했을 때 토큰 검증 실패로
-     * 401을 받으면 다시 로그인할 방법이 없어지기 때문이다.
+     * 로그인 없이 부르는 API에서는 Authorization 헤더를 읽지 않는다. 만료된 토큰을 들고 있는 클라이언트가 로그인·재발급이나 학교 목록 조회를 했을 때 토큰
+     * 검증 실패로 401을 받으면 안 되기 때문이다.
      */
     private BearerTokenResolver bearerTokenResolver() {
-        Set<String> publicAuthPaths = Set.of(PUBLIC_AUTH_PATHS);
+        Set<String> publicPostPaths = Set.of(PUBLIC_AUTH_PATHS);
+        Set<String> publicGetPaths = Set.of(PUBLIC_GET_PATHS);
         DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
-        return request ->
-                HttpMethod.POST.matches(request.getMethod())
-                                && publicAuthPaths.contains(request.getRequestURI())
-                        ? null
-                        : delegate.resolve(request);
+        return request -> {
+            String path = request.getRequestURI();
+            boolean isPublic =
+                    (HttpMethod.POST.matches(request.getMethod()) && publicPostPaths.contains(path))
+                            || (HttpMethod.GET.matches(request.getMethod())
+                                    && publicGetPaths.contains(path));
+            return isPublic ? null : delegate.resolve(request);
+        };
     }
 
     /** 토큰이 유효하면 회원의 역할·계정 상태를 DB에서 읽어 권한으로 만든다. */
