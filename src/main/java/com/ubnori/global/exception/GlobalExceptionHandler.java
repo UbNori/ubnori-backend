@@ -122,7 +122,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             HttpHeaders headers,
             HttpStatusCode status,
             WebRequest request) {
-        log.warn("[{}] {}", CommonErrorCode.MALFORMED_REQUEST.code(), ex.getMessage());
+        // 메시지에 요청 본문 조각(비밀번호 등)이 섞일 수 있어 예외 종류만 남긴다.
+        log.warn(
+                "[{}] {}", CommonErrorCode.MALFORMED_REQUEST.code(), ex.getClass().getSimpleName());
         return ResponseEntity.status(status)
                 .body(ApiResponse.fail(CommonErrorCode.MALFORMED_REQUEST));
     }

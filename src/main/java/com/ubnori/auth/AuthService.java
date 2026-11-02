@@ -1,0 +1,100 @@
+package com.ubnori.auth;
+
+import com.ubnori.auth.dto.LoginRequest;
+import com.ubnori.auth.dto.LoginResponse;
+import com.ubnori.auth.dto.SignupRequest;
+import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.global.exception.BusinessException;
+import com.ubnori.user.AccountStatus;
+import com.ubnori.user.User;
+import com.ubnori.user.UserRepository;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Slf4j
+@Service
+public class AuthService {
+
+    /** BCrypt는 72바이트까지만 읽는다. 그보다 긴 입력은 비교하지 않고 실패로 처리한다. */
+    private static final int BCRYPT_MAX_BYTES = 72;
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    /** 없는 이메일로 로그인할 때도 해시 비교를 한 번 하게 해, 응답 시간으로 가입 여부를 알아내지 못하게 한다. */
+    private final String dummyHash;
+
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.dummyHash = passwordEncoder.encode("ubnori-dummy-password");
+    }
+
+    /**
+     * 이 메서드 전체에는 트랜잭션을 걸지 않는다. 동시에 같은 이메일로 가입해 저장이 실패해도, 이어서 중복 여부를 다시 조회해 알맞은 오류를 돌려줘야 하기 때문이다.
+     */
+    public SignupResponse signup(SignupRequest request) {
+        String email = normalizeEmail(request.email());
+        String nickname = request.nickname().strip();
+
+        if (userRepository.existsByEmail(email)) {
+            throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
+        }
+        if (userRepository.existsByNickname(nickname)) {
+            throw new BusinessException(AuthErrorCode.NICKNAME_ALREADY_EXISTS);
+        }
+
+        User user =
+                User.builder()
+                        .email(email)
+                        .passwordHash(passwordEncoder.encode(request.password()))
+                        .nickname(nickname)
+                        .build();
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            // 위 확인과 저장 사이에 같은 값으로 가입한 요청이 끼어든 경우
+            if (userRepository.existsByEmail(email)) {
+                throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
+            }
+            if (userRepository.existsByNickname(nickname)) {
+                throw new BusinessException(AuthErrorCode.NICKNAME_ALREADY_EXISTS);
+            }
+            throw e;
+        }
+        log.info("회원가입 userId={}", user.getId());
+        return SignupResponse.from(user);
+    }
+
+    @Transactional(readOnly = true)
+    public LoginResponse login(LoginRequest request) {
+        if (request.password().getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
+            throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+        }
+
+        Optional<User> found = userRepository.findByEmail(normalizeEmail(request.email()));
+        // 소셜 로그인 전용 계정은 비밀번호가 없다.
+        String hash = found.map(User::getPasswordHash).filter(h -> !h.isBlank()).orElse(dummyHash);
+        boolean matches = passwordEncoder.matches(request.password(), hash);
+
+        if (found.isEmpty() || !matches) {
+            throw new BusinessException(AuthErrorCode.INVALID_CREDENTIALS);
+        }
+        User user = found.get();
+        if (user.getAccountStatus() == AccountStatus.SUSPENDED) {
+            throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
+        }
+        log.info("로그인 userId={}", user.getId());
+        return LoginResponse.from(user);
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
+    }
+}
