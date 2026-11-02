@@ -75,16 +75,20 @@ class VerificationPersistenceTest {
         LocalDateTime reviewedAt = LocalDateTime.of(2026, 11, 2, 12, 0);
         LocalDateTime purgeAt = reviewedAt.plusDays(30);
         // 심사·파기 처리는 이후 이슈에서 만들 도메인 로직이 하므로, 여기서는 저장 형식만 확인한다.
-        jdbc.update(
-                "UPDATE verification_request SET status = 'REJECTED', reject_reason_code = 'OTHER',"
-                        + " reject_reason_memo = '메모', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-                admin.getId(),
-                reviewedAt,
-                request.getId());
-        jdbc.update(
-                "UPDATE verification_document SET purge_at = ? WHERE id = ?",
-                purgeAt,
-                document.getId());
+        // 시각은 JdbcTemplate이 아니라 Hibernate로 써야 한다. 앱은 Hibernate의 jdbc.time_zone(Asia/Seoul)으로 읽고
+        // 쓰는데,
+        // JdbcTemplate은 JVM 기본 시간대를 따라 CI(UTC)에서 값이 어긋난다.
+        em.createNativeQuery(
+                        "UPDATE verification_request SET status = 'REJECTED', reject_reason_code = 'OTHER',"
+                                + " reject_reason_memo = '메모', reviewed_by = ?1, reviewed_at = ?2 WHERE id = ?3")
+                .setParameter(1, admin.getId())
+                .setParameter(2, reviewedAt)
+                .setParameter(3, request.getId())
+                .executeUpdate();
+        em.createNativeQuery("UPDATE verification_document SET purge_at = ?1 WHERE id = ?2")
+                .setParameter(1, purgeAt)
+                .setParameter(2, document.getId())
+                .executeUpdate();
         em.clear();
 
         VerificationRequest found = em.find(VerificationRequest.class, request.getId());
