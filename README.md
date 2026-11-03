@@ -202,6 +202,19 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 | `STORAGE_UNAVAILABLE` | 503 | 파일 저장소에 연결하지 못함. 잠시 뒤 다시 시도 |
 | `INVALID_INPUT` | 400 | 필수 값 누락, 파일 0개 또는 4개 이상 등(필드별 사유 포함) |
 
+### 관리자: 심사 목록·상세
+
+`/api/admin/**`이라 **ACTIVE 상태의 관리자만** 부를 수 있다(일반 회원 403 `FORBIDDEN`, 정지된 관리자 403 `ACCOUNT_SUSPENDED`).
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| GET | `/api/admin/verifications?status=&page=&size=` | 신청 목록. **오래된 신청부터**(접수 시각, 같으면 번호 순) |
+| GET | `/api/admin/verifications/{id}` | 신청 상세 |
+
+- 목록: `status`는 `SUBMITTED`(기본, 심사 대기)·`APPROVED`·`REJECTED`, `page`는 0부터, `size`는 1~50(기본 20). 응답 `data`는 `items`, `page`, `size`, `totalElements`, `totalPages`. 항목에는 신청 번호, 상태, 학적 상태, 학교, 신청자 번호·닉네임, 접수 시각이 있다(이메일 같은 개인정보는 상세에만).
+- 상세: 신청자(번호, 닉네임, **이메일**, 현재 계정 상태), 학교, 학적 상태, 접수·심사 시각, 심사한 관리자 닉네임, 반려 사유, **증명서 목록**(`id`, `contentType`, `uploadedAt`, `purged`). 파일 키(저장 위치)는 내려가지 않는다. 파일은 문서 번호로 열람용 URL(#15)을 받아 본다. `purged`가 true면 보관 기간이 지나 파기한 파일이다.
+- 목록은 신청자와 학교를 한 번에 읽고(항목마다 조회하지 않는다), (상태, 접수 시각) 인덱스로 정렬 없이 읽는다.
+
 ## 학교 API
 
 | 메서드 | 경로 | 설명 |

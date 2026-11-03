@@ -14,16 +14,16 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** 인증 신청 테스트가 함께 쓰는 도우미: 회원 만들기, 발급받은 URL로 실제로 S3Mock에 파일 올리기. */
-final class VerificationTestSupport {
+public final class VerificationTestSupport {
 
     private static final AtomicInteger SEQUENCE = new AtomicInteger();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
     private VerificationTestSupport() {}
 
-    record Member(long id, String accessToken) {}
+    public record Member(long id, String accessToken) {}
 
-    static Member signupAndLogin(MockMvc mvc, String prefix) throws Exception {
+    public static Member signupAndLogin(MockMvc mvc, String prefix) throws Exception {
         int n = SEQUENCE.incrementAndGet();
         String email = prefix + n + "@example.com";
         mvc.perform(
@@ -50,7 +50,7 @@ final class VerificationTestSupport {
     }
 
     /** 업로드 URL을 발급받아 그 URL과 헤더로 파일을 올리고, 파일 키를 돌려준다(실제 업로드 흐름과 같다). */
-    static String upload(MockMvc mvc, Member member, String contentType, byte[] content)
+    public static String upload(MockMvc mvc, Member member, String contentType, byte[] content)
             throws Exception {
         String body =
                 mvc.perform(

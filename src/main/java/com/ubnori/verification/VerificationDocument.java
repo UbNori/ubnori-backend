@@ -49,4 +49,10 @@ public class VerificationDocument extends BaseTimeEntity {
         this.s3Key = s3Key;
         this.sha256 = sha256;
     }
+
+    /** 파일 키의 확장자로 알아낸 종류. 키는 업로드 URL을 발급할 때 종류에 맞는 확장자로 만든다. */
+    public String contentType() {
+        String extension = s3Key.substring(s3Key.lastIndexOf('.') + 1);
+        return UploadPolicy.contentTypeOf(extension);
+    }
 }
