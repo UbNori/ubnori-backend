@@ -16,4 +16,13 @@ public final class UploadPolicy {
     public static final String CONTENT_TYPE_PATTERN = "application/pdf|image/jpeg|image/png";
 
     private UploadPolicy() {}
+
+    /** 확장자에 맞는 Content-Type. 정책에 없는 확장자면 null. */
+    public static String contentTypeOf(String extension) {
+        return EXTENSIONS.entrySet().stream()
+                .filter(e -> e.getValue().equals(extension))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(null);
+    }
 }
