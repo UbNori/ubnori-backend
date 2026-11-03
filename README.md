@@ -156,7 +156,9 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 - Refresh 쿠키는 `SameSite=Strict`라서 프런트와 API가 **같은 사이트**(예: `localhost` ↔ `localhost`, `app.ubnori.com` ↔ `api.ubnori.com`)일 때만 전송된다. 배포 도메인은 이 조건에 맞춘다.
 - 배포 후 ALB 뒤에서 같은 출처 요청(예: 개발 서버의 Swagger UI)이 `403 Invalid CORS request`로 막히면, 서버가 `X-Forwarded-Proto`를 읽지 못해 스킴을 `http`로 오인한 것이다. 그때 인프라 쪽에서 전달 헤더 설정을 확인한다.
 
-## 증명서 업로드 (S3)
+## 학적 인증 API
+
+### 증명서 업로드 (S3)
 
 증명서는 **서버를 거치지 않고** 브라우저가 S3에 직접 올린다. 서버는 서명된 업로드 URL만 만들어 준다.
 
@@ -174,6 +176,31 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 - **PDF, JPG, PNG만, 10MB 이하.** 종류와 크기를 서명에 묶어서, 요청과 다른 파일을 올리면 S3가 거절한다. 검증에 실패하면 `400 INVALID_INPUT`과 필드별 사유(`contentType`, `sizeBytes`)가 내려간다.
 - 설정: `STORAGE_BUCKET`(버킷 이름, **필수** — 없으면 서버가 뜨지 않는다. `local`은 `ubnori-local`), `STORAGE_REGION`(기본 `ap-northeast-2`). 개발·운영은 `endpoint`와 키 없이 AWS 기본 자격 증명(서버에 붙인 IAM 역할)으로 서명한다. 그 역할에는 이 버킷의 `s3:PutObject` 권한이 있어야 한다.
 - **S3 버킷 쪽에서 해야 할 일(인프라)**: 브라우저가 직접 올리려면 버킷에 프런트 출처를 허용하는 CORS 설정(`PUT`, `Content-Type` 헤더)이 필요하고, 업로드만 하고 인증 신청을 하지 않은 파일이 쌓이지 않도록 `verifications/` 아래 오래된 객체를 지우는 수명 주기 규칙이 필요하다.
+
+### 인증 신청과 현황
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/api/verifications` | 학적 인증 신청. 정지되지 않은 로그인 회원 |
+| GET | `/api/verifications/me` | 내 학적 인증 현황 |
+
+**신청** 요청 `{"universityId": 2, "academicStatus": "ENROLLED|ON_LEAVE|GRADUATED", "documentKeys": ["verifications/…pdf"]}` → `201`, 응답은 현황과 같은 형식. 흐름은 `업로드 URL 발급 → S3에 PUT → 신청` 이다.
+
+- 인증 전(`PENDING_VERIFICATION`)이거나 반려(`REJECTED`)된 회원만 신청할 수 있다. 신청하면 계정이 **`UNDER_REVIEW`** 가 된다. 반려 후 재제출은 **새 신청**이 쌓이고 지난 신청은 기록으로 남는다. 회원당 심사 대기 신청은 하나뿐이다.
+- 파일 키(1~3개)는 클라이언트가 보낸 값이라 서버가 다시 확인한다: **이 회원의 업로드 경로인지**, S3에 실제로 있는지, PDF·JPG·PNG에 10MB 이하인지, 이미 다른 신청에 쓴 파일이 아닌지. **해시(SHA-256)는 서버가 S3에서 파일을 읽어 계산**해 저장한다(중복 증명서 탐지용).
+- **서류 종류(재학·휴학·졸업증명서)가 학적 상태와 맞는지는 서버가 확인하지 않는다.** 파일 내용을 읽지 않기 때문이고, 관리자가 심사에서 확인해 맞지 않으면 `WRONG_DOCUMENT_TYPE`으로 반려한다.
+- 신청하는 동안 회원 행을 잠가(`SELECT … FOR UPDATE`) 버튼을 두 번 눌러도 한 건만 저장된다. S3 확인·해시 계산은 트랜잭션 **밖**에서 먼저 해서 느린 S3가 DB 잠금을 붙들지 않는다.
+
+**현황** 응답: `accountStatus`와 가장 최근 신청 `request`(`id`, `status`: SUBMITTED/APPROVED/REJECTED, `universityId`, `universityName`, `academicStatus`, `submittedAt`, `reviewedAt`, `rejectReason`, `rejectMemo`). 한 번도 신청하지 않았으면 `request`는 `null`. 시각은 UTC ISO-8601이다. 반려 사유(`rejectReason`: UNREADABLE, SCHOOL_MISMATCH, WRONG_DOCUMENT_TYPE, ISSUE_DATE_EXPIRED, SUSPECTED_FORGERY, OTHER)는 `REJECTED`일 때만 채워진다.
+
+| 에러 코드 | 상태 | 뜻 |
+| --- | --- | --- |
+| `VERIFICATION_IN_REVIEW` | 409 | 이미 심사 중 |
+| `ALREADY_VERIFIED` | 409 | 이미 인증을 마침 |
+| `INVALID_UNIVERSITY` | 400 | 없거나 참여하지 않는 학교 |
+| `INVALID_DOCUMENT` | 400 | 쓸 수 없는 파일(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 `message` |
+| `STORAGE_UNAVAILABLE` | 503 | 파일 저장소에 연결하지 못함. 잠시 뒤 다시 시도 |
+| `INVALID_INPUT` | 400 | 필수 값 누락, 파일 0개 또는 4개 이상 등(필드별 사유 포함) |
 
 ## 학교 API
 

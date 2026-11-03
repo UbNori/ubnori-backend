@@ -69,4 +69,16 @@ public class User extends BaseTimeEntity {
         this.role = role == null ? Role.USER : role;
         this.mmr = INITIAL_MMR;
     }
+
+    /**
+     * 학적 인증을 신청해 심사 중이 된다. 인증 전이거나 반려된 회원만 할 수 있다. 호출하는 쪽(서비스)이 이미 상태를 확인해 알맞은 오류를 내지만, 어긋난 전이가 조용히
+     * 저장되지 않도록 여기서도 막는다.
+     */
+    public void submitVerification() {
+        if (accountStatus != AccountStatus.PENDING_VERIFICATION
+                && accountStatus != AccountStatus.REJECTED) {
+            throw new IllegalStateException("학적 인증을 신청할 수 없는 상태입니다: " + accountStatus);
+        }
+        this.accountStatus = AccountStatus.UNDER_REVIEW;
+    }
 }
