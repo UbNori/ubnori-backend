@@ -1,0 +1,39 @@
+package com.ubnori.verification;
+
+import com.ubnori.global.exception.ErrorCode;
+import org.springframework.http.HttpStatus;
+
+public enum VerificationErrorCode implements ErrorCode {
+    /** 이미 심사 중이라 다시 신청할 수 없다. 심사 결과(승인·반려)를 기다린다. */
+    VERIFICATION_IN_REVIEW(HttpStatus.CONFLICT, "이미 학적 인증을 신청해 심사 중입니다."),
+    ALREADY_VERIFIED(HttpStatus.CONFLICT, "이미 학적 인증을 마쳤습니다."),
+    /** 없거나 참여하지 않는 학교. */
+    INVALID_UNIVERSITY(HttpStatus.BAD_REQUEST, "선택한 학교를 찾을 수 없습니다."),
+    /** 증명서 파일을 쓸 수 없다(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 메시지로 내려간다. */
+    INVALID_DOCUMENT(HttpStatus.BAD_REQUEST, "증명서 파일을 확인할 수 없습니다."),
+    /** 파일 저장소(S3)에 연결하지 못했다. 잠시 뒤 다시 시도하면 된다. */
+    STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "파일 저장소에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+
+    private final HttpStatus status;
+    private final String message;
+
+    VerificationErrorCode(HttpStatus status, String message) {
+        this.status = status;
+        this.message = message;
+    }
+
+    @Override
+    public String code() {
+        return name();
+    }
+
+    @Override
+    public HttpStatus status() {
+        return status;
+    }
+
+    @Override
+    public String message() {
+        return message;
+    }
+}
