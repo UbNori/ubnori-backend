@@ -11,6 +11,8 @@ public enum VerificationErrorCode implements ErrorCode {
     INVALID_UNIVERSITY(HttpStatus.BAD_REQUEST, "선택한 학교를 찾을 수 없습니다."),
     /** 증명서 파일을 쓸 수 없다(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 메시지로 내려간다. */
     INVALID_DOCUMENT(HttpStatus.BAD_REQUEST, "증명서 파일을 확인할 수 없습니다."),
+    /** 보관 기간이 지나 파일을 파기했다. 더 이상 열람할 수 없다. */
+    DOCUMENT_PURGED(HttpStatus.GONE, "보관 기간이 지나 파기된 증명서입니다."),
     /** 파일 저장소(S3)에 연결하지 못했다. 잠시 뒤 다시 시도하면 된다. */
     STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "파일 저장소에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 

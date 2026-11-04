@@ -210,10 +210,20 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 | --- | --- | --- |
 | GET | `/api/admin/verifications?status=&page=&size=` | 신청 목록. **오래된 신청부터**(접수 시각, 같으면 번호 순) |
 | GET | `/api/admin/verifications/{id}` | 신청 상세 |
+| GET | `/api/admin/verifications/{id}/documents/{documentId}` | 증명서 열람 링크 발급(열람 기록이 남는다) |
 
 - 목록: `status`는 `SUBMITTED`(기본, 심사 대기)·`APPROVED`·`REJECTED`, `page`는 0부터, `size`는 1~50(기본 20). 응답 `data`는 `items`, `page`, `size`, `totalElements`, `totalPages`. 항목에는 신청 번호, 상태, 학적 상태, 학교, 신청자 번호·닉네임, 접수 시각이 있다(이메일 같은 개인정보는 상세에만).
 - 상세: 신청자(번호, 닉네임, **이메일**, 현재 계정 상태), 학교, 학적 상태, 접수·심사 시각, 심사한 관리자 닉네임, 반려 사유, **증명서 목록**(`id`, `contentType`, `uploadedAt`, `purged`). 파일 키(저장 위치)는 내려가지 않는다. 파일은 문서 번호로 열람용 URL(#15)을 받아 본다. `purged`가 true면 보관 기간이 지나 파기한 파일이다.
 - 목록은 신청자와 학교를 한 번에 읽고(항목마다 조회하지 않는다), (상태, 접수 시각) 인덱스로 정렬 없이 읽는다.
+
+### 관리자: 증명서 열람
+
+증명서는 상세 응답의 문서 번호(`documents[].id`)로 **5분간 유효한 임시 링크**를 받아 본다(`ubnori.storage.view-url-ttl`). 응답 `data`: `url`(GET으로 파일이 열린다), `contentType`, `expiresAt`. 링크가 만료되면 다시 발급받는다.
+
+- **발급할 때마다 `admin_audit_log`에 기록**한다: 관리자, 행동(`VIEW_DOCUMENT`), 대상(`VERIFICATION_DOCUMENT` + 문서 번호), 신청 번호(`detail`), **IP**(`ip_address`), 시각. 기록과 링크 발급은 **한 트랜잭션**이라, 링크 발급이 실패하면 기록도 남지 않고 기록이 저장되지 않으면 링크도 나가지 않는다. 파기·권한 오류·없는 문서처럼 링크가 나가지 않은 요청은 기록하지 않는다.
+- 신청 번호와 문서 번호가 짝이 맞지 않으면 404, 이미 파기한 문서는 **410 `DOCUMENT_PURGED`**. 응답에는 `Cache-Control: no-store`가 붙는다.
+- 링크는 파일이 스스로 밝히는 종류를 믿지 않고 우리가 아는 종류(`response-content-type`)로, 내려받기 대신 화면에서 보게(`inline`) 연다.
+- **IP는 서버가 직접 받은 연결의 주소(`getRemoteAddr`)다.** ALB 같은 프록시 뒤에서는 프록시의 주소가 찍히므로, 배포할 때 톰캣의 전달 헤더 처리(`server.forward-headers-strategy=native`와 신뢰할 프록시 범위)를 켜야 실제 접속 IP가 남는다. 신뢰하지 않는 프록시가 보낸 `X-Forwarded-For`를 그대로 믿으면 IP를 속일 수 있어서 코드에서 헤더를 직접 읽지 않는다. (인프라 작업)
 
 ## 학교 API
 

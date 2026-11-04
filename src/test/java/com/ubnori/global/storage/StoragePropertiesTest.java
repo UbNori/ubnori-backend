@@ -11,7 +11,13 @@ class StoragePropertiesTest {
 
     private static StorageProperties props(String accessKey, String secretKey) {
         return new StorageProperties(
-                "bucket", "ap-northeast-2", null, accessKey, secretKey, Duration.ofMinutes(5));
+                "bucket",
+                "ap-northeast-2",
+                null,
+                accessKey,
+                secretKey,
+                Duration.ofMinutes(5),
+                Duration.ofMinutes(5));
     }
 
     @Test
@@ -40,6 +46,7 @@ class StoragePropertiesTest {
                         URI.create("http://localhost:9090"),
                         "a",
                         "b",
+                        Duration.ofMinutes(5),
                         Duration.ofMinutes(5));
 
         assertThat(properties.endpoint()).hasHost("localhost").hasPort(9090);

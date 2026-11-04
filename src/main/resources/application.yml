@@ -56,3 +56,5 @@ ubnori:
     bucket: ${STORAGE_BUCKET:}
     region: ${STORAGE_REGION:ap-northeast-2}
     upload-url-ttl: 5m
+    # 관리자가 증명서를 보는 링크의 유효 시간. 짧게 둔다.
+    view-url-ttl: 5m

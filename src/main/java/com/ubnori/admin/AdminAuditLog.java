@@ -49,17 +49,27 @@ public class AdminAuditLog {
     @Column(length = 500)
     private String detail;
 
+    /** 요청을 보낸 IP. 알 수 없으면 null. */
+    @Column(length = 45)
+    private String ipAddress;
+
     @CreatedDate
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     @Builder
     private AdminAuditLog(
-            User admin, AuditAction action, String targetType, Long targetId, String detail) {
+            User admin,
+            AuditAction action,
+            String targetType,
+            Long targetId,
+            String detail,
+            String ipAddress) {
         this.admin = admin;
         this.action = action;
         this.targetType = targetType;
         this.targetId = targetId;
         this.detail = detail;
+        this.ipAddress = ipAddress;
     }
 }
