@@ -14,6 +14,14 @@ public final class Times {
 
     private Times() {}
 
+    /**
+     * 지금의 서울 시각. DB에 저장하는 시각(LocalDateTime)은 서버 JVM의 시간대와 상관없이 항상 이 기준으로 만든다. {@code
+     * LocalDateTime.now()}를 그대로 쓰면 JVM이 UTC로 도는 서버에서 9시간 어긋난 값이 저장된다.
+     */
+    public static LocalDateTime now() {
+        return LocalDateTime.now(SEOUL);
+    }
+
     /** null이면 null. */
     public static Instant toInstant(LocalDateTime seoulTime) {
         return seoulTime == null ? null : seoulTime.atZone(SEOUL).toInstant();

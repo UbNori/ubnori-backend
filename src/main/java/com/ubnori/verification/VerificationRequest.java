@@ -72,4 +72,28 @@ public class VerificationRequest extends BaseTimeEntity {
         this.academicStatus = academicStatus;
         this.status = VerificationStatus.SUBMITTED;
     }
+
+    /** 승인한다. 심사 대기(SUBMITTED) 신청만 처리할 수 있다. */
+    public void approve(User reviewer, LocalDateTime at) {
+        requireSubmitted();
+        this.status = VerificationStatus.APPROVED;
+        this.reviewedBy = reviewer;
+        this.reviewedAt = at;
+    }
+
+    /** 반려한다. 사유 코드는 필수이고 메모는 보충 설명이다. 심사 대기(SUBMITTED) 신청만 처리할 수 있다. */
+    public void reject(User reviewer, RejectReason reason, String memo, LocalDateTime at) {
+        requireSubmitted();
+        this.status = VerificationStatus.REJECTED;
+        this.rejectReason = reason;
+        this.rejectMemo = memo;
+        this.reviewedBy = reviewer;
+        this.reviewedAt = at;
+    }
+
+    private void requireSubmitted() {
+        if (status != VerificationStatus.SUBMITTED) {
+            throw new IllegalStateException("이미 처리된 신청입니다: " + status);
+        }
+    }
 }
