@@ -55,4 +55,9 @@ public class VerificationDocument extends BaseTimeEntity {
         String extension = s3Key.substring(s3Key.lastIndexOf('.') + 1);
         return UploadPolicy.contentTypeOf(extension);
     }
+
+    /** 파기 시각을 정한다. 심사가 끝나면 그날부터 보관 기간 뒤로 잡는다. */
+    public void schedulePurge(LocalDateTime at) {
+        this.purgeAt = at;
+    }
 }

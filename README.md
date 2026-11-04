@@ -211,6 +211,8 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 | GET | `/api/admin/verifications?status=&page=&size=` | 신청 목록. **오래된 신청부터**(접수 시각, 같으면 번호 순) |
 | GET | `/api/admin/verifications/{id}` | 신청 상세 |
 | GET | `/api/admin/verifications/{id}/documents/{documentId}` | 증명서 열람 링크 발급(열람 기록이 남는다) |
+| POST | `/api/admin/verifications/{id}/approve` | 승인 |
+| POST | `/api/admin/verifications/{id}/reject` | 반려(사유 코드 + 메모) |
 
 - 목록: `status`는 `SUBMITTED`(기본, 심사 대기)·`APPROVED`·`REJECTED`, `page`는 0부터, `size`는 1~50(기본 20). 응답 `data`는 `items`, `page`, `size`, `totalElements`, `totalPages`. 항목에는 신청 번호, 상태, 학적 상태, 학교, 신청자 번호·닉네임, 접수 시각이 있다(이메일 같은 개인정보는 상세에만).
 - 상세: 신청자(번호, 닉네임, **이메일**, 현재 계정 상태), 학교, 학적 상태, 접수·심사 시각, 심사한 관리자 닉네임, 반려 사유, **증명서 목록**(`id`, `contentType`, `uploadedAt`, `purged`). 파일 키(저장 위치)는 내려가지 않는다. 파일은 문서 번호로 열람용 URL(#15)을 받아 본다. `purged`가 true면 보관 기간이 지나 파기한 파일이다.
@@ -224,6 +226,24 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 - 신청 번호와 문서 번호가 짝이 맞지 않으면 404, 이미 파기한 문서는 **410 `DOCUMENT_PURGED`**. 응답에는 `Cache-Control: no-store`가 붙는다.
 - 링크는 파일이 스스로 밝히는 종류를 믿지 않고 우리가 아는 종류(`response-content-type`)로, 내려받기 대신 화면에서 보게(`inline`) 연다.
 - **IP는 서버가 직접 받은 연결의 주소(`getRemoteAddr`)다.** ALB 같은 프록시 뒤에서는 프록시의 주소가 찍히므로, 배포할 때 톰캣의 전달 헤더 처리(`server.forward-headers-strategy=native`와 신뢰할 프록시 범위)를 켜야 실제 접속 IP가 남는다. 신뢰하지 않는 프록시가 보낸 `X-Forwarded-For`를 그대로 믿으면 IP를 속일 수 있어서 코드에서 헤더를 직접 읽지 않는다. (인프라 작업)
+
+### 관리자: 승인·반려
+
+| 처리 | 신청 | 신청자 계정 | 증명서 |
+| --- | --- | --- | --- |
+| 승인 | `APPROVED`, 심사자·심사 시각 | **`ACTIVE`**, 신청한 학교·학적 상태가 `users.university_id`·`academic_status`로 확정 | 파기 예정 = 심사 시각 + 30일 |
+| 반려 | `REJECTED`, 사유 코드·메모 | **`REJECTED`**(학교·학적 상태는 확정하지 않음). 새 신청으로 다시 신청할 수 있다 | 파기 예정 = 심사 시각 + 30일 |
+
+- 반려 요청: `{"reason": "...", "memo": "..."}`. `reason`은 `UNREADABLE`(판독 불가), `SCHOOL_MISMATCH`(학교 불일치), `WRONG_DOCUMENT_TYPE`(서류 종류 오류), `ISSUE_DATE_EXPIRED`(발급일 만료), `SUSPECTED_FORGERY`(위·변조 의심), `OTHER`(기타). **`OTHER`일 때 `memo`는 필수**(오류는 `memo` 칸에 붙는다), 메모는 500자 이하. 응답은 처리된 신청 상세(조회 API와 같은 형식).
+- **한 번만 처리된다.** 같은 신청을 두 관리자가 동시에 승인·반려해도 신청 행을 잠가(`SELECT … FOR UPDATE`) 먼저 잠근 쪽만 처리하고, 나머지는 **409 `VERIFICATION_ALREADY_REVIEWED`**.
+- 심사하는 사이에 신청자가 정지되는 등 계정 상태가 `UNDER_REVIEW`가 아니게 되면 승인·반려 모두 **409 `APPLICANT_NOT_UNDER_REVIEW`**(승인으로 정지를 풀어 버리지 않는다). 신청은 대기로 남는다.
+- 처리할 때마다 `admin_audit_log`에 `APPROVE_VERIFICATION` / `REJECT_VERIFICATION`을 남긴다(대상은 신청 번호, 반려는 `detail`에 사유 코드, IP 포함). 메모는 개인정보가 섞일 수 있어 감사 기록에 복사하지 않는다.
+- 처리가 끝나면 **`VerificationReviewedEvent`**(신청 번호, 신청자, 결과, 반려 사유)가 같은 트랜잭션에서 발행된다. 결과 메일(#17)은 `@TransactionalEventListener(AFTER_COMMIT)`로 받으면 커밋된 뒤에만 보낼 수 있다.
+- 이 API는 TOTP(#20) 전에는 ACTIVE 관리자 토큰만으로 호출된다. 출시 전에 #20이 끝나야 한다.
+
+### 시각 기준
+
+DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서울 시각**으로 저장한다(`Times.now()`, 생성·수정 시각도 같은 기준). API는 이를 UTC `Instant`로 바꿔 내린다. `LocalDateTime.now()`를 직접 쓰면 JVM이 UTC인 서버에서 9시간 어긋나므로, 시각을 만들 때는 항상 `Times.now()`를 쓴다.
 
 ## 학교 API
 

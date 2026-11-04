@@ -81,4 +81,24 @@ public class User extends BaseTimeEntity {
         }
         this.accountStatus = AccountStatus.UNDER_REVIEW;
     }
+
+    /** 학적 인증이 승인된다. 학교와 학적 상태가 확정되고 계정이 ACTIVE가 된다. 심사 중일 때만 가능하다. */
+    public void approveVerification(University university, AcademicStatus academicStatus) {
+        requireUnderReview();
+        this.university = university;
+        this.academicStatus = academicStatus;
+        this.accountStatus = AccountStatus.ACTIVE;
+    }
+
+    /** 학적 인증이 반려된다. 심사 중일 때만 가능하고, 반려된 회원은 다시 신청할 수 있다. */
+    public void rejectVerification() {
+        requireUnderReview();
+        this.accountStatus = AccountStatus.REJECTED;
+    }
+
+    private void requireUnderReview() {
+        if (accountStatus != AccountStatus.UNDER_REVIEW) {
+            throw new IllegalStateException("심사 중인 회원이 아닙니다: " + accountStatus);
+        }
+    }
 }
