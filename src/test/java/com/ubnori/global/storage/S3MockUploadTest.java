@@ -46,6 +46,7 @@ class S3MockUploadTest {
                         URI.create("http://" + S3.getHost() + ":" + S3.getMappedPort(9090)),
                         "test-access-key",
                         "test-secret-key",
+                        Duration.ofMinutes(5),
                         Duration.ofMinutes(5));
         presigner = new StorageConfig().s3Presigner(properties);
         service = new VerificationUploadService(presigner, properties);

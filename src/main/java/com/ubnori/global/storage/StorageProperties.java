@@ -22,7 +22,8 @@ public record StorageProperties(
         URI endpoint,
         String accessKey,
         String secretKey,
-        @NotNull @DefaultValue("5m") Duration uploadUrlTtl) {
+        @NotNull @DefaultValue("5m") Duration uploadUrlTtl,
+        @NotNull @DefaultValue("5m") Duration viewUrlTtl) {
 
     public StorageProperties {
         boolean hasAccessKey = accessKey != null && !accessKey.isBlank();

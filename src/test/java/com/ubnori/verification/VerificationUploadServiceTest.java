@@ -29,6 +29,7 @@ class VerificationUploadServiceTest {
                     URI.create("http://localhost:9090"),
                     "test-access-key",
                     "test-secret-key",
+                    Duration.ofMinutes(5),
                     Duration.ofMinutes(5));
 
     private final S3Presigner presigner = new StorageConfig().s3Presigner(PROPERTIES);
