@@ -35,6 +35,7 @@ public class AdminReviewService {
     private final UserRepository userRepository;
     private final AdminAuditLogRepository auditLogRepository;
     private final ApplicationEventPublisher events;
+    private final DuplicateDocumentFinder duplicateFinder;
 
     /** 승인한다. 신청한 학교·학적 상태가 회원 정보로 확정되고 계정이 ACTIVE가 된다. */
     @Transactional
@@ -137,6 +138,7 @@ public class AdminReviewService {
         events.publishEvent(
                 new VerificationReviewedEvent(
                         request.getId(), review.applicant().getId(), result, rejectReason));
-        return AdminVerificationDetail.of(request, documents);
+        return AdminVerificationDetail.of(
+                request, documents, duplicateFinder.find(request, documents));
     }
 }

@@ -20,6 +20,7 @@ public class AdminVerificationService {
 
     private final VerificationRequestRepository requestRepository;
     private final VerificationDocumentRepository documentRepository;
+    private final DuplicateDocumentFinder duplicateFinder;
 
     /**
      * 신청 목록을 오래된 순으로 준다. 오래 기다린 신청부터 심사하도록 접수 시각 오름차순이고, 같은 시각이면 번호 순이라 페이지를 넘겨도 순서가 흔들리지 않는다. (상태,
@@ -43,7 +44,8 @@ public class AdminVerificationService {
                                 () ->
                                         new BusinessException(
                                                 CommonErrorCode.NOT_FOUND, "신청을 찾을 수 없습니다."));
+        var documents = documentRepository.findByVerificationRequestIdOrderByIdAsc(id);
         return AdminVerificationDetail.of(
-                request, documentRepository.findByVerificationRequestIdOrderByIdAsc(id));
+                request, documents, duplicateFinder.find(request, documents));
     }
 }
