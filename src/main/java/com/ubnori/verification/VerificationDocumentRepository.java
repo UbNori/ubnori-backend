@@ -6,9 +6,12 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.QueryHints;
+import org.springframework.data.repository.query.Param;
 
 public interface VerificationDocumentRepository extends JpaRepository<VerificationDocument, Long> {
 
@@ -30,4 +33,16 @@ public interface VerificationDocumentRepository extends JpaRepository<Verificati
     Optional<VerificationDocument>
             findFirstByPurgedAtIsNullAndPurgeAtLessThanEqualAndIdGreaterThanOrderByIdAsc(
                     LocalDateTime now, Long afterId);
+
+    /**
+     * 주어진 해시와 같은 파일을 가진, 다른 신청의 문서. 최신 순이고 신청과 신청자를 함께 읽는다. 파기된 문서도 해시가 남아 있어 포함된다. 해시가 같은 문서가 아주
+     * 많아도 응답이 커지지 않도록 개수를 Pageable로 제한한다.
+     */
+    @Query(
+            "select d from VerificationDocument d join fetch d.verificationRequest r join fetch r.user"
+                    + " where d.sha256 in :hashes and r.id <> :requestId order by d.id desc")
+    List<VerificationDocument> findSameFileInOtherRequests(
+            @Param("hashes") Collection<String> hashes,
+            @Param("requestId") Long requestId,
+            Pageable pageable);
 }
