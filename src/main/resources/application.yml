@@ -58,3 +58,16 @@ ubnori:
     upload-url-ttl: 5m
     # 관리자가 증명서를 보는 링크의 유효 시간. 짧게 둔다.
     view-url-ttl: 5m
+  mail:
+    # 심사 결과 등 알림 메일. provider는 LOG(보내지 않고 로그만, 로컬 전용) 또는 SES.
+    # 개발·운영에서 LOG로 돌면 메일이 나가지 않으므로 기본값을 두지 않고, 비어 있으면 서버가 뜨지 않는다.
+    provider: ${MAIL_PROVIDER:}
+    # 보내는 주소. SES에서 인증한 주소여야 한다.
+    from: ${MAIL_FROM:}
+    region: ${MAIL_REGION:ap-northeast-2}
+    # 메일 속 링크가 가리킬 프런트 주소(끝 슬래시 없이)
+    app-url: ${APP_URL:}
+    retry:
+      max-attempts: 3
+      initial-backoff: 2s
+      backoff-multiplier: 5

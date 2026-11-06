@@ -40,7 +40,7 @@ docker compose down -v        # 중지 + 데이터 삭제
 | 프로파일 | 용도 | 접속 정보 |
 | --- | --- | --- |
 | `local` (기본) | 로컬 개발 | docker-compose의 MySQL(3307)·Redis(6379), `DB_USERNAME`/`DB_PASSWORD` 기본값 `ubnori` |
-| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `STORAGE_BUCKET` |
+| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `STORAGE_BUCKET`, `MAIL_FROM`, `APP_URL` |
 | `prod` | 운영 | 위와 동일, Redis TLS 사용 |
 
 ## CI
@@ -244,6 +244,17 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 ### 시각 기준
 
 DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서울 시각**으로 저장한다(`Times.now()`, 생성·수정 시각도 같은 기준). API는 이를 UTC `Instant`로 바꿔 내린다. `LocalDateTime.now()`를 직접 쓰면 JVM이 UTC인 서버에서 9시간 어긋나므로, 시각을 만들 때는 항상 `Times.now()`를 쓴다.
+
+## 알림 메일
+
+학적 인증 심사 결과(승인·반려)를 신청자의 이메일로 알린다.
+
+- **언제 보내나**: 심사가 **커밋된 뒤에만**, **별도 스레드**(`mail-*`)에서 보낸다. 심사가 롤백되면 메일은 나가지 않고, 메일 서버가 느리거나 재시도로 기다려도 관리자의 승인·반려 요청은 늦어지거나 실패하지 않는다. 메일을 끝내 보내지 못해도 심사 결과는 그대로이고 신청자는 `GET /api/verifications/me`로 결과를 볼 수 있다(서버는 오류 로그를 남긴다).
+- **재시도**: 일시적인 오류(SES 속도 제한 429, 서버 오류 5xx, 연결 오류)는 최대 3번(처음 포함), 2초 → 10초 간격으로 다시 보낸다. 주소 거절 같은 요청 자체의 오류(4xx)는 다시 보내도 같아서 바로 포기한다. 재시도는 메모리에서만 하므로 재시도 도중에 서버가 내려가면 그 메일은 사라진다(서버는 내려갈 때 진행 중인 발송을 최대 30초 기다린다). 유실이 문제가 되면 보낼 메일을 DB에 쌓아 두는 방식으로 바꾼다.
+- **방식(`ubnori.mail.provider`)**: `LOG`는 보내지 않고 내용을 서버 로그로만 남긴다(**로컬 전용**, 받는 사람 주소와 본문이 그대로 찍힌다). `SES`는 AWS SES로 보낸다(개발·운영). 방식에 기본값이 없어서 `MAIL_PROVIDER`가 비어 있으면 서버가 뜨지 않는다(개발·운영에서 로그 대체로 돌아 메일이 조용히 안 나가는 일을 막는다). `local` 프로파일은 `LOG`, `dev` 프로파일은 `SES`다.
+- **설정**: `MAIL_FROM`(보내는 주소, SES에서 인증한 주소), `APP_URL`(메일 속 링크가 가리킬 프런트 주소, 끝 슬래시 없이), `MAIL_REGION`(기본 `ap-northeast-2`), `MAIL_PROVIDER`. 로컬은 `APP_URL` 기본값이 `http://localhost:5173`이다.
+- **문구**: `src/main/resources/mail/`의 텍스트 파일(`verification-approved.txt`, `verification-rejected.txt`)에서 `{{이름}}` 자리를 채운다. 문구만 고치려면 이 파일만 수정하면 된다. 값이 빠진 자리가 있으면 빈칸으로 보내지 않고 오류를 낸다. 본문은 **일반 텍스트**라 관리자가 쓴 반려 메모가 마크업으로 해석되지 않는다. 반려 사유별 안내 문구는 `VerificationResultMailComposer`에 있다(사유 코드를 더하면 컴파일 오류로 알려 준다).
+- **인프라에서 해야 할 일**: ① SES에서 보내는 주소(또는 도메인)를 인증한다. ② SES **샌드박스**에서는 인증한 주소로만 보낼 수 있으므로 운영 전에 **프로덕션 액세스**를 신청한다. ③ 서버의 IAM 역할에 `ses:SendEmail` 권한을 준다. ④ 도메인 인증 시 SPF·DKIM을 설정해 스팸함으로 가지 않게 한다. ⑤ 로그의 `심사 결과 메일을 보내지 못했습니다` 오류에 알림을 건다.
 
 ## 학교 API
 
