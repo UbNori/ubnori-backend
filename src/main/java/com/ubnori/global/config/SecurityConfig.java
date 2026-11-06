@@ -1,5 +1,6 @@
 package com.ubnori.global.config;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.global.security.AccountAccess;
 import com.ubnori.global.security.AccountAuthenticationConverter;
 import com.ubnori.global.security.RestAccessDeniedHandler;
@@ -48,6 +49,7 @@ public class SecurityConfig {
     private static final String[] ONBOARDING_PATHS = {"/api/verifications/**"};
 
     private final UserRepository userRepository;
+    private final AdminTotpRepository adminTotpRepository;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
 
@@ -76,6 +78,9 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS)
                                         .permitAll()
+                                        // 관리자 2단계 인증 등록·확인: 2단계 인증을 마치기 전의 관리자가 써야 하는 API
+                                        .requestMatchers("/api/auth/mfa/**")
+                                        .access(AccountAccess.adminSetup())
                                         .requestMatchers("/api/admin/**")
                                         .access(AccountAccess.admin())
                                         // 온보딩: 학적 인증 전·심사 중·반려 상태에서도 써야 하는 API
@@ -120,6 +125,6 @@ public class SecurityConfig {
 
     /** 토큰이 유효하면 회원의 역할·계정 상태를 DB에서 읽어 권한으로 만든다. */
     private AccountAuthenticationConverter jwtAuthenticationConverter() {
-        return new AccountAuthenticationConverter(userRepository);
+        return new AccountAuthenticationConverter(userRepository, adminTotpRepository);
     }
 }

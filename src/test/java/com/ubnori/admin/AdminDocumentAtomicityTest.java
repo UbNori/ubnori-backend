@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,6 +57,7 @@ class AdminDocumentAtomicityTest {
                         + " r.id = d.verification_request_id WHERE r.user_id = ?",
                 applicantId);
         jdbc.update("DELETE FROM verification_request WHERE user_id = ?", applicantId);
+        jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", adminId);
         jdbc.update("DELETE FROM users WHERE id IN (?, ?)", adminId, applicantId);
         jdbc.update("DELETE FROM university WHERE id = ?", universityId);
     }
@@ -76,6 +78,7 @@ class AdminDocumentAtomicityTest {
         adminId = admin.id();
         jdbc.update(
                 "UPDATE users SET account_status = 'ACTIVE', role = 'ADMIN' WHERE id = ?", adminId);
+        admin = enrollMfa(mvc, admin);
         Member applicant = signupAndLogin(mvc, "원자신청");
         applicantId = applicant.id();
         String key =
@@ -126,6 +129,8 @@ class AdminDocumentAtomicityTest {
 
     private Integer auditCount() {
         return jdbc.queryForObject(
-                "SELECT COUNT(*) FROM admin_audit_log WHERE admin_id = ?", Integer.class, adminId);
+                "SELECT COUNT(*) FROM admin_audit_log WHERE admin_id = ? AND action = 'VIEW_DOCUMENT'",
+                Integer.class,
+                adminId);
     }
 }

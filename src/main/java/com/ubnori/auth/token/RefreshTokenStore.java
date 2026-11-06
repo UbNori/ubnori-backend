@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -29,12 +30,27 @@ public class RefreshTokenStore {
         this.properties = properties;
     }
 
+    /** 토큰이 가리키는 로그인 세션. mfaVerifiedAt은 이 세션에서 2단계 인증 코드를 입력한 시각이고, 입력한 적이 없으면 null이다. */
+    public record RefreshSession(long userId, Instant mfaVerifiedAt) {}
+
     /** 새 토큰을 만들어 저장하고 원문을 돌려준다. 원문은 이때만 알 수 있다. */
     public String issue(long userId) {
+        return issue(userId, null);
+    }
+
+    /**
+     * 2단계 인증을 마친 시각까지 함께 저장한다. 재발급할 때마다 이 값을 이어받아(늘리지 않고), 로그인이 유지되는 동안에도 정해진 시간이 지나면 코드를 다시 입력하게
+     * 한다.
+     */
+    public String issue(long userId, Instant mfaVerifiedAt) {
         byte[] bytes = new byte[TOKEN_BYTES];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        redis.opsForValue().set(key(token), String.valueOf(userId), properties.refreshTokenTtl());
+        String value =
+                mfaVerifiedAt == null
+                        ? String.valueOf(userId)
+                        : userId + ":" + mfaVerifiedAt.getEpochSecond();
+        redis.opsForValue().set(key(token), value, properties.refreshTokenTtl());
         return token;
     }
 
@@ -43,15 +59,23 @@ public class RefreshTokenStore {
      * 있다.
      */
     public Optional<Long> consume(String token) {
+        return consumeSession(token).map(RefreshSession::userId);
+    }
+
+    /** {@link #consume}와 같지만 2단계 인증 시각까지 돌려준다. */
+    public Optional<RefreshSession> consumeSession(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        String userId = redis.opsForValue().getAndDelete(key(token));
-        if (userId == null) {
+        String value = redis.opsForValue().getAndDelete(key(token));
+        if (value == null) {
             return Optional.empty();
         }
         try {
-            return Optional.of(Long.parseLong(userId));
+            String[] parts = value.split(":", 2);
+            Instant mfaVerifiedAt =
+                    parts.length == 2 ? Instant.ofEpochSecond(Long.parseLong(parts[1])) : null;
+            return Optional.of(new RefreshSession(Long.parseLong(parts[0]), mfaVerifiedAt));
         } catch (NumberFormatException e) {
             return Optional.empty();
         }

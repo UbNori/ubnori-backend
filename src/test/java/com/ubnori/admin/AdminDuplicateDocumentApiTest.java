@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,6 +75,7 @@ class AdminDuplicateDocumentApiTest {
                 admin.id());
         em.clear();
         university = em.find(University.class, university.getId());
+        admin = enrollMfa(mvc, admin);
     }
 
     // ---- 도우미 ----
@@ -274,8 +276,8 @@ class AdminDuplicateDocumentApiTest {
 
         detail(current.getId()).andExpect(jsonPath("$.data.documents", hasSize(3)));
 
-        // 인증 확인 1 + 신청 상세 1 + 문서 목록 1 + 중복 조회 1. 문서마다 따로 조회하면 이보다 늘어난다.
-        assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(4);
+        // 인증 확인 1 + 관리자의 2단계 인증 등록 여부 1 + 신청 상세 1 + 문서 목록 1 + 중복 조회 1. 문서마다 따로 조회하면 이보다 늘어난다.
+        assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(5);
     }
 
     // ---- 실제 흐름: 서버가 계산한 해시로 잡는다 ----

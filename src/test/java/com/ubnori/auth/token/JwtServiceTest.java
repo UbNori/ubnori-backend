@@ -54,6 +54,19 @@ class JwtServiceTest {
     }
 
     @Test
+    void 인증을_마친_토큰에만_mfa_표시가_들어간다() {
+        var service = service(properties, Clock.systemUTC());
+
+        var withMfa = decoder.decode(service.issueAccessToken(user(1L, Role.ADMIN), true).value());
+        var plain = decoder.decode(service.issueAccessToken(user(1L, Role.ADMIN), false).value());
+        var defaultToken = decoder.decode(service.issueAccessToken(user(1L, Role.ADMIN)).value());
+
+        assertThat(withMfa.getClaimAsBoolean("mfa")).isTrue();
+        assertThat(plain.getClaims()).doesNotContainKey("mfa");
+        assertThat(defaultToken.getClaims()).doesNotContainKey("mfa");
+    }
+
+    @Test
     void 관리자_토큰의_역할은_ADMIN이다() {
         var token = service(properties, Clock.systemUTC()).issueAccessToken(user(1L, Role.ADMIN));
 

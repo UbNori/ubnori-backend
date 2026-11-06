@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ubnori.TestcontainersConfiguration;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -115,5 +116,55 @@ class RefreshTokenStoreTest {
         }
 
         assertThat(successes.get()).isEqualTo(1);
+    }
+
+    // ---- 2단계 인증 시각 ----
+
+    @Test
+    void 인증_시각을_함께_저장하고_꺼내면_그대로_돌려준다() {
+        Instant verifiedAt = Instant.ofEpochSecond(1_800_000_000L);
+        String token = store.issue(42L, verifiedAt);
+
+        var session = store.consumeSession(token);
+
+        assertThat(session).isPresent();
+        assertThat(session.get().userId()).isEqualTo(42L);
+        assertThat(session.get().mfaVerifiedAt()).isEqualTo(verifiedAt);
+        assertThat(store.consumeSession(token)).isEmpty();
+    }
+
+    @Test
+    void 인증_시각이_없으면_null이고_이전_방식으로_꺼내도_회원_번호가_나온다() {
+        assertThat(store.consumeSession(store.issue(42L)).orElseThrow().mfaVerifiedAt()).isNull();
+
+        String token = store.issue(42L, Instant.ofEpochSecond(1_800_000_000L));
+        assertThat(store.consume(token)).contains(42L);
+    }
+
+    @Test
+    void 이전_형식으로_저장된_값도_읽는다() {
+        // 이 기능이 생기기 전에 발급되어 Redis에 남아 있는 토큰(값이 회원 번호뿐)도 그대로 쓸 수 있어야 한다.
+        Set<String> before = new HashSet<>(refreshKeys());
+        String token = store.issue(42L, Instant.ofEpochSecond(1_800_000_000L));
+        Set<String> added = new HashSet<>(refreshKeys());
+        added.removeAll(before);
+        redis.opsForValue().set(added.iterator().next(), "42", Duration.ofMinutes(1));
+
+        var session = store.consumeSession(token).orElseThrow();
+
+        assertThat(session.userId()).isEqualTo(42L);
+        assertThat(session.mfaVerifiedAt()).isNull();
+    }
+
+    @Test
+    void 저장된_값의_형식이_망가졌으면_쓸_수_없는_토큰으로_본다() {
+        // 해시 키를 알 수 없으므로 발급한 토큰의 키를 찾아 값을 망가뜨린다.
+        Set<String> before = new HashSet<>(refreshKeys());
+        String token = store.issue(42L, Instant.ofEpochSecond(1_800_000_000L));
+        Set<String> added = new HashSet<>(refreshKeys());
+        added.removeAll(before);
+        redis.opsForValue().set(added.iterator().next(), "42:not-a-number", Duration.ofMinutes(1));
+
+        assertThat(store.consumeSession(token)).isEmpty();
     }
 }

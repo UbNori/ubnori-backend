@@ -4,5 +4,7 @@ package com.ubnori.admin;
 public enum AuditAction {
     VIEW_DOCUMENT,
     APPROVE_VERIFICATION,
-    REJECT_VERIFICATION
+    REJECT_VERIFICATION,
+    ENABLE_MFA,
+    VERIFY_MFA
 }

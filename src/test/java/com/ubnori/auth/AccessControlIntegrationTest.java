@@ -10,6 +10,7 @@ import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.global.response.ApiResponse;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.Role;
+import com.ubnori.verification.VerificationTestSupport;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -143,7 +144,8 @@ class AccessControlIntegrationTest {
                 Arguments.of(Role.USER, AccountStatus.REJECTED, no, "OK", need),
                 Arguments.of(Role.USER, AccountStatus.ACTIVE, no, "OK", "OK"),
                 Arguments.of(Role.USER, AccountStatus.SUSPENDED, suspended, suspended, suspended),
-                Arguments.of(Role.ADMIN, AccountStatus.ACTIVE, "OK", "OK", "OK"),
+                // 관리자라도 2단계 인증을 등록하지 않았으면 관리자 API는 닫혀 있다(등록한 경우는 아래 별도 테스트).
+                Arguments.of(Role.ADMIN, AccountStatus.ACTIVE, "MFA_SETUP_REQUIRED", "OK", "OK"),
                 Arguments.of(Role.ADMIN, AccountStatus.PENDING_VERIFICATION, no, "OK", need),
                 Arguments.of(Role.ADMIN, AccountStatus.SUSPENDED, suspended, suspended, suspended));
     }
@@ -191,11 +193,50 @@ class AccessControlIntegrationTest {
     @Test
     void 관리자_권한을_회수하면_이미_받은_토큰도_관리자_API가_막힌다() throws Exception {
         Member m = member(Role.ADMIN, AccountStatus.ACTIVE);
-        expect(call(ADMIN_API, m.accessToken()), "OK");
+        String mfaToken = VerificationTestSupport.enrollMfa(mvc, m.accessToken()).accessToken();
+        expect(call(ADMIN_API, mfaToken), "OK");
 
         change(m.id(), Role.USER, AccountStatus.ACTIVE);
 
-        expect(call(ADMIN_API, m.accessToken()), "FORBIDDEN");
+        expect(call(ADMIN_API, mfaToken), "FORBIDDEN");
+    }
+
+    @Test
+    void 관리자는_2단계_인증을_마친_토큰으로만_관리자_API를_쓴다() throws Exception {
+        Member m = member(Role.ADMIN, AccountStatus.ACTIVE);
+
+        // 로그인만 한 토큰: 등록 전이라 등록이 필요하다고 알린다.
+        expect(call(ADMIN_API, m.accessToken()), "MFA_SETUP_REQUIRED");
+
+        // 등록을 마치면 새로 받은 토큰(2단계 인증 표시)으로 열린다. 처음 받은 토큰은 코드를 입력하지 않았으므로 여전히 코드 입력이 필요하다.
+        String mfaToken = VerificationTestSupport.enrollMfa(mvc, m.accessToken()).accessToken();
+        expect(call(ADMIN_API, mfaToken), "OK");
+        expect(call(ADMIN_API, m.accessToken()), "MFA_REQUIRED");
+    }
+
+    @Test
+    void 운영자가_2단계_인증_등록을_초기화하면_이미_받은_인증_토큰도_바로_막힌다() throws Exception {
+        Member m = member(Role.ADMIN, AccountStatus.ACTIVE);
+        String mfaToken = VerificationTestSupport.enrollMfa(mvc, m.accessToken()).accessToken();
+        expect(call(ADMIN_API, mfaToken), "OK");
+
+        // 앱을 잃어버린 관리자를 위해 운영자가 DB에서 등록을 지운 상황
+        entityManager.flush();
+        jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", m.id());
+        entityManager.clear();
+
+        expect(call(ADMIN_API, mfaToken), "MFA_SETUP_REQUIRED");
+    }
+
+    @Test
+    void 일반_회원은_2단계_인증_API를_쓸_수_없다() throws Exception {
+        Member m = member(Role.USER, AccountStatus.ACTIVE);
+
+        mvc.perform(
+                        post("/api/auth/mfa/setup")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + m.accessToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
     @Test

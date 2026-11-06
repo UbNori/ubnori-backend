@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.global.config.SecurityConfig;
 import com.ubnori.global.exception.BusinessException;
@@ -65,6 +66,8 @@ class WebFoundationTest {
 
     /** 보안 설정이 요청마다 회원을 조회하므로 저장소를 대역으로 둔다. 이 테스트는 이미 로그인한 것으로 가정한다. */
     @MockitoBean UserRepository userRepository;
+
+    @MockitoBean AdminTotpRepository adminTotpRepository;
 
     enum ProbeError implements ErrorCode {
         PROBE_CONFLICT_CASE;

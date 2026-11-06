@@ -40,7 +40,7 @@ docker compose down -v        # 중지 + 데이터 삭제
 | 프로파일 | 용도 | 접속 정보 |
 | --- | --- | --- |
 | `local` (기본) | 로컬 개발 | docker-compose의 MySQL(3307)·Redis(6379), `DB_USERNAME`/`DB_PASSWORD` 기본값 `ubnori` |
-| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `STORAGE_BUCKET`, `MAIL_FROM`, `APP_URL` |
+| `dev` | 개발 서버 | 환경변수 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `STORAGE_BUCKET`, `MFA_ENCRYPTION_KEY`, `MAIL_FROM`, `APP_URL` |
 | `prod` | 운영 | 위와 동일, Redis TLS 사용 |
 
 ## CI
@@ -202,6 +202,56 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 | `STORAGE_UNAVAILABLE` | 503 | 파일 저장소에 연결하지 못함. 잠시 뒤 다시 시도 |
 | `INVALID_INPUT` | 400 | 필수 값 누락, 파일 0개 또는 4개 이상 등(필드별 사유 포함) |
 
+## 관리자 2단계 인증 (TOTP)
+
+관리자 API(`/api/admin/**`)는 비밀번호 로그인만으로는 열리지 않는다. **관리자는 인증 앱(구글 OTP, Authy 등)의 6자리 코드(TOTP)를 한 번 더 입력해야** 한다. 일반 회원은 영향이 없다.
+
+**흐름**
+
+1. 관리자가 평소처럼 로그인한다(`POST /api/auth/login`). 이 토큰으로 `/api/admin/**`를 부르면 **403** — 등록 전이면 `MFA_SETUP_REQUIRED`, 등록했는데 이 로그인에서 코드를 입력하지 않았으면 `MFA_REQUIRED`. 프런트는 이 코드로 등록 화면과 코드 입력 화면 중 알맞은 곳으로 안내한다.
+2. **처음 한 번 등록**: `POST /api/auth/mfa/setup` → `{secret, otpauthUri}`. `otpauthUri`를 QR로 그려 앱으로 읽게 하고(QR을 못 읽으면 `secret`을 직접 입력), 앱에 나온 코드를 `POST /api/auth/mfa/enable {"code":"123456"}`로 보내 등록을 끝낸다.
+3. **그 뒤 로그인마다**: 로그인 후 `POST /api/auth/mfa/verify {"code":"123456"}`.
+4. `enable`/`verify`가 성공하면 **새 Access 토큰(`mfa` 표시)과 Refresh 쿠키**를 받는다. 이 토큰으로 관리자 API가 열린다. 프런트는 받은 토큰으로 바꿔 쓴다.
+
+| 메서드 | 경로 | 누가 | 설명 |
+| --- | --- | --- | --- |
+| POST | `/api/auth/mfa/setup` | 로그인한 ACTIVE 관리자 | 등록 시작. 비밀키를 새로 만든다(이미 등록을 마쳤으면 409 `MFA_ALREADY_ENABLED`) |
+| POST | `/api/auth/mfa/enable` | 〃 | 코드를 확인해 등록을 마치고 인증 토큰을 받는다 |
+| POST | `/api/auth/mfa/verify` | 〃 | 등록한 관리자가 코드를 입력해 인증 토큰을 받는다 |
+
+| 에러 코드 | 상태 | 뜻 |
+| --- | --- | --- |
+| `MFA_SETUP_REQUIRED` | 403 | 2단계 인증을 아직 등록하지 않았다 |
+| `MFA_REQUIRED` | 403 | 등록은 했지만 이 로그인에서 코드를 입력하지 않았다(또는 유효 시간이 지났다) |
+| `INVALID_MFA_CODE` | 400 | 코드가 틀렸거나 이미 쓴 코드이다 |
+| `MFA_LOCKED` | 429 | 코드를 여러 번 틀려 잠겼다. 잠금이 풀릴 때까지는 맞는 코드도 거절한다 |
+| `MFA_ALREADY_ENABLED` | 409 | 이미 등록을 마쳤다 |
+| `MFA_NOT_SET_UP` | 409 | 등록을 시작하지 않았다(`setup`을 먼저) |
+
+**보안 규칙**
+
+- **인증 표시는 토큰에 담기고 재발급에도 이어진다.** 코드를 입력한 시각을 Refresh 세션에 기록해 두고, 재발급(`/api/auth/refresh`)할 때 그 시각이 **12시간**(`ubnori.mfa.session-ttl`) 안이면 새 토큰에도 `mfa` 표시를 넣는다. 재발급해도 시각은 늘어나지 않으므로, 계속 쓰고 있어도 12시간이 지나면 코드를 다시 입력해야 한다. `enable`/`verify`는 지금 쓰던 Refresh 토큰을 폐기하고 새 것으로 바꾼다.
+- **권한은 토큰의 표시만으로 정하지 않는다.** 등록 여부는 요청마다 DB로 읽는다. 토큰에 `mfa` 표시가 있어도 DB에 등록이 없으면(운영자가 초기화했으면) 인정하지 않아, **초기화하면 이미 받은 토큰도 바로 막힌다.** 관리자 역할도 기존처럼 요청마다 DB로 판단한다.
+- **같은 코드는 한 번만 쓸 수 있다.** 마지막으로 인정한 시간 단위(30초)를 DB에 기록하고 그보다 앞서거나 같은 단위의 코드는 거절한다(가로챈 코드를 다시 보내는 공격). 한 번의 `UPDATE`로 처리해, 같은 코드를 동시에 여러 곳에서 보내도 한 번만 통과한다. 기기 시계가 조금 어긋나도 되도록 앞뒤 30초는 허용한다.
+- **무차별 대입 제한**: 첫 실패부터 15분 안에 5번 틀리면(재사용 시도도 틀린 것으로 센다) 그 시간이 지날 때까지 잠근다. 성공하면 횟수를 지운다. 서버가 여러 대여도 Redis로 함께 센다. 6자리 코드는 100만 가지뿐이라 이 제한이 꼭 필요하다.
+- **비밀키는 암호화해서 저장한다**(AES-256-GCM, 회원 번호를 묶어서 다른 관리자의 줄에 옮겨 붙여도 복호화되지 않는다). 키는 환경변수 **`MFA_ENCRYPTION_KEY`**(base64로 적은 32바이트)로만 받고, 없거나 길이가 틀리면 서버가 뜨지 않는다. `local`은 개발용 키가 있다. 만들기: `openssl rand -base64 32`. **이 키를 잃어버리거나 바꾸면 모든 관리자의 등록이 복호화되지 않아 전원이 다시 등록해야 한다.**
+- 등록(`ENABLE_MFA`)과 코드 확인(`VERIFY_MFA`) 성공은 `admin_audit_log`에 남는다. 틀린 코드는 서버 로그(`WARN`)에만 남는다.
+- 코드는 표준 TOTP(RFC 6238: HMAC-SHA1, 6자리, 30초)라서 구글 OTP, Authy, 1Password 등 어떤 인증 앱과도 호환된다. 외부 라이브러리 없이 직접 구현했고 표준 문서의 시험값으로 검증한다.
+
+**인증 앱을 잃어버린 관리자 복구 (운영자 작업)**
+
+복구 코드는 만들지 않았다. 앱을 잃어버리면 운영자가 DB에서 그 관리자의 등록을 지우고, 관리자가 로그인해 `setup`부터 다시 등록한다. 지우는 즉시 이미 받은 인증 토큰도 막힌다.
+
+```sql
+DELETE FROM admin_totp WHERE user_id = (SELECT id FROM users WHERE email = '관리자@example.com');
+```
+
+**알아둘 점**
+
+- **첫 등록은 비밀번호 하나로 보호된다.** 관리자 계정을 만든 직후, 등록하기 전에는 비밀번호만 알면 누구든 자기 인증 앱을 등록할 수 있다. 관리자 계정은 만들자마자 바로 등록한다(이후에는 `setup`이 409로 막힌다).
+- 로그인에 성공한 관리자의 일반 토큰(30분)으로도 `setup`/`enable`/`verify`는 부를 수 있다(이 API로 인증을 마치는 것이므로). 코드는 모르면 통과할 수 없다.
+- 관리자가 아니거나 ACTIVE가 아닌 계정은 이 API를 쓸 수 없다(403, 정지된 계정은 `ACCOUNT_SUSPENDED`).
+
 ### 관리자: 심사 목록·상세
 
 `/api/admin/**`이라 **ACTIVE 상태의 관리자만** 부를 수 있다(일반 회원 403 `FORBIDDEN`, 정지된 관리자 403 `ACCOUNT_SUSPENDED`).
@@ -249,7 +299,7 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 - 심사하는 사이에 신청자가 정지되는 등 계정 상태가 `UNDER_REVIEW`가 아니게 되면 승인·반려 모두 **409 `APPLICANT_NOT_UNDER_REVIEW`**(승인으로 정지를 풀어 버리지 않는다). 신청은 대기로 남는다.
 - 처리할 때마다 `admin_audit_log`에 `APPROVE_VERIFICATION` / `REJECT_VERIFICATION`을 남긴다(대상은 신청 번호, 반려는 `detail`에 사유 코드, IP 포함). 메모는 개인정보가 섞일 수 있어 감사 기록에 복사하지 않는다.
 - 처리가 끝나면 **`VerificationReviewedEvent`**(신청 번호, 신청자, 결과, 반려 사유)가 같은 트랜잭션에서 발행된다. 결과 메일(#17)은 `@TransactionalEventListener(AFTER_COMMIT)`로 받으면 커밋된 뒤에만 보낼 수 있다.
-- 이 API는 TOTP(#20) 전에는 ACTIVE 관리자 토큰만으로 호출된다. 출시 전에 #20이 끝나야 한다.
+- 이 API는 관리자 2단계 인증(위 "관리자 2단계 인증")을 마친 로그인으로만 호출된다.
 
 ### 시각 기준
 
