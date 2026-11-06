@@ -60,4 +60,9 @@ public class VerificationDocument extends BaseTimeEntity {
     public void schedulePurge(LocalDateTime at) {
         this.purgeAt = at;
     }
+
+    /** 원본 파일을 지웠다고 기록한다. 키·해시·파기 예정 시각은 남긴다(중복 증명서 탐지에 쓴다). */
+    public void markPurged(LocalDateTime at) {
+        this.purgedAt = at;
+    }
 }
