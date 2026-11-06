@@ -51,6 +51,7 @@ class VerificationConcurrencyTest {
                             + " r.id = d.verification_request_id WHERE r.user_id = ?",
                     userId);
             jdbc.update("DELETE FROM verification_request WHERE user_id = ?", userId);
+            jdbc.update("DELETE FROM user_consent WHERE user_id = ?", userId);
             jdbc.update("DELETE FROM users WHERE id = ?", userId);
         }
         if (universityId != null) {

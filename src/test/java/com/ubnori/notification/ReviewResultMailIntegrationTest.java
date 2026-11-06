@@ -167,6 +167,7 @@ class ReviewResultMailIntegrationTest {
             jdbc.update("DELETE FROM verification_request WHERE user_id = ?", id);
         }
         userIds.forEach(id -> jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", id));
+        userIds.forEach(id -> jdbc.update("DELETE FROM user_consent WHERE user_id = ?", id));
         userIds.forEach(id -> jdbc.update("DELETE FROM users WHERE id = ?", id));
         jdbc.update("DELETE FROM university WHERE id = ?", universityId);
     }

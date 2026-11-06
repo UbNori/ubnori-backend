@@ -113,7 +113,7 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 | 경로 | 허용 | 거부될 때 |
 | --- | --- | --- |
 | `/api/auth/signup`, `login`, `refresh`, `logout` (POST), 문서, 헬스체크 | 누구나 | - |
-| `/api/verifications/**` (학적 인증 신청·조회) | 정지되지 않은 로그인 회원. 인증 전·심사 중·반려 상태도 포함 | 정지: `ACCOUNT_SUSPENDED` |
+| `/api/verifications/**` (학적 인증 신청·조회), `/api/consents/**` (약관 동의) | 정지되지 않은 로그인 회원. 인증 전·심사 중·반려 상태도 포함 | 정지: `ACCOUNT_SUSPENDED` |
 | `/api/admin/**` | **ACTIVE 상태의 관리자(ADMIN)** | 일반 회원·미인증 관리자: `FORBIDDEN`, 정지: `ACCOUNT_SUSPENDED` |
 | **그 밖의 모든 `/api/**`** (게임, 매칭, 랭킹 등) | **학적 인증을 마친(ACTIVE) 회원** | 인증 전: `VERIFICATION_REQUIRED`, 정지: `ACCOUNT_SUSPENDED` |
 
@@ -197,10 +197,24 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 | --- | --- | --- |
 | `VERIFICATION_IN_REVIEW` | 409 | 이미 심사 중 |
 | `ALREADY_VERIFIED` | 409 | 이미 인증을 마침 |
+| `CONSENT_REQUIRED` | 428 | 필수 약관에 동의하지 않음(또는 문서 버전이 올라 다시 동의해야 함). 동의 화면으로 안내 |
 | `INVALID_UNIVERSITY` | 400 | 없거나 참여하지 않는 학교 |
 | `INVALID_DOCUMENT` | 400 | 쓸 수 없는 파일(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 `message` |
 | `STORAGE_UNAVAILABLE` | 503 | 파일 저장소에 연결하지 못함. 잠시 뒤 다시 시도 |
 | `INVALID_INPUT` | 400 | 필수 값 누락, 파일 0개 또는 4개 이상 등(필드별 사유 포함) |
+
+## 약관 동의 API
+
+증명서(개인정보)를 받기 전에 필수 약관 3종(`TERMS_OF_SERVICE` 이용약관, `PRIVACY_POLICY` 개인정보처리방침, `DOCUMENT_COLLECTION` 증명서 수집·이용)에 동의해야 한다. 정지되지 않은 로그인 회원이 쓴다.
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| GET | `/api/consents/me` | 동의 현황: `allAgreed`와 문서별 `{type, version, agreed, agreedAt}` |
+| POST | `/api/consents` | 필수 3종을 **현재 버전 그대로** 보내 동의. `{"items":[{"type":"TERMS_OF_SERVICE","version":"2026-11-06"}, …]}` |
+
+- 문서 버전은 서버가 정한다(`ConsentPolicy`). 화면은 `GET /me`의 `version`을 그대로 돌려보낸다. 항목이 빠지거나 중복이거나 버전이 현재와 다르면 `INVALID_CONSENT`(409)로 거절하고 아무것도 저장하지 않는다(옛 화면에서 한 동의를 막는다). 이때 현황을 다시 불러온다.
+- 동의는 `user_consent`에 **쌓기만 한다**(수정·삭제 없음). 같은 회원·문서·버전은 한 건만 남고(`INSERT IGNORE`), 다시 보내도 안전하며 처음 동의 시각이 보존된다. 문서 버전을 올리면 그 문서는 다시 미동의가 되고, 다시 동의하면 새 행이 더해진다.
+- **학적 인증 신청(`POST /api/verifications`)은 현재 버전 동의를 모두 마친 회원만** 할 수 있다. 아니면 `CONSENT_REQUIRED`(428). 증명서 업로드 URL 발급은 동의 여부를 따지지 않는다(신청 단계에서 막으며, 동의 화면이 업로드 화면보다 앞에 온다).
 
 ## 관리자 2단계 인증 (TOTP)
 

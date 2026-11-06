@@ -1,6 +1,7 @@
 package com.ubnori.verification;
 
 import com.ubnori.auth.AuthErrorCode;
+import com.ubnori.consent.ConsentService;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.university.University;
@@ -29,6 +30,7 @@ public class VerificationService {
     private final VerificationRequestRepository requestRepository;
     private final VerificationDocumentRepository documentRepository;
     private final VerificationFileInspector fileInspector;
+    private final ConsentService consentService;
     private final TransactionTemplate transactionTemplate;
 
     /**
@@ -40,6 +42,8 @@ public class VerificationService {
     public VerificationStatusResponse apply(Long userId, VerificationApplyRequest request) {
         // 곧 실패할 요청이면 S3를 읽기 전에 알린다. 잠그지 않은 확인이라 정확한 판단은 아래 트랜잭션 안에서 다시 한다.
         requireCanApply(currentStatus(userId));
+        // 증명서를 받기 전에 필수 약관 동의를 먼저 확인한다(동의 없이 개인정보를 받지 않는다).
+        consentService.requireAllAgreed(userId);
 
         University university =
                 universityRepository
