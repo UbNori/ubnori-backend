@@ -30,3 +30,8 @@ ubnori:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:9090}
     access-key: local-dev-access-key
     secret-key: local-dev-secret-key
+  mail:
+    # 로컬은 메일을 보내지 않고 내용을 로그로만 남긴다.
+    provider: log
+    from: no-reply@ubnori.local
+    app-url: ${APP_URL:http://localhost:5173}
