@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.global.logging.RequestLoggingFilter;
 import com.ubnori.global.response.ApiResponse;
@@ -48,6 +49,7 @@ class CorsWebTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean UserRepository userRepository;
+    @MockitoBean AdminTotpRepository adminTotpRepository;
 
     @RestController
     static class ProbeController {

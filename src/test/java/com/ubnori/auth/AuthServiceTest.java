@@ -3,6 +3,9 @@ package com.ubnori.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -11,11 +14,14 @@ import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.LoginRequest;
 import com.ubnori.auth.dto.SignupRequest;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.mfa.MfaSessions;
 import com.ubnori.auth.token.JwtService;
 import com.ubnori.auth.token.JwtService.AccessToken;
 import com.ubnori.auth.token.RefreshTokenStore;
+import com.ubnori.auth.token.RefreshTokenStore.RefreshSession;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.user.AccountStatus;
+import com.ubnori.user.Role;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.util.Optional;
@@ -39,12 +45,15 @@ class AuthServiceTest {
     @Mock UserRepository userRepository;
     @Mock JwtService jwtService;
     @Mock RefreshTokenStore refreshTokenStore;
+    @Mock MfaSessions mfaSessions;
 
     AuthService service;
 
     @BeforeEach
     void setUp() {
-        service = new AuthService(userRepository, encoder, jwtService, refreshTokenStore);
+        service =
+                new AuthService(
+                        userRepository, encoder, jwtService, refreshTokenStore, mfaSessions);
     }
 
     private static SignupRequest signup(String email, String nickname) {
@@ -52,9 +61,9 @@ class AuthServiceTest {
     }
 
     private void stubTokens() {
-        when(jwtService.issueAccessToken(any(User.class)))
+        when(jwtService.issueAccessToken(any(User.class), anyBoolean()))
                 .thenReturn(new AccessToken("access-jwt", 1800));
-        when(refreshTokenStore.issue(7L)).thenReturn("refresh-raw");
+        when(refreshTokenStore.issue(eq(7L), any())).thenReturn("refresh-raw");
     }
 
     private User storedUser(String rawPassword, AccountStatus status) {
@@ -240,13 +249,14 @@ class AuthServiceTest {
 
         catchBusiness(() -> service.login(new LoginRequest("user@example.com", "wrong-pw1")));
 
-        verify(jwtService, never()).issueAccessToken(any());
-        verify(refreshTokenStore, never()).issue(org.mockito.ArgumentMatchers.anyLong());
+        verify(jwtService, never()).issueAccessToken(any(), anyBoolean());
+        verify(refreshTokenStore, never()).issue(anyLong(), any());
     }
 
     @Test
     void 재발급하면_쓴_토큰을_폐기하고_새_토큰_한_쌍을_발급한다() {
-        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, null)));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
         stubTokens();
@@ -255,24 +265,25 @@ class AuthServiceTest {
 
         assertThat(result.refreshToken()).isEqualTo("refresh-raw");
         assertThat(result.response().accessToken()).isEqualTo("access-jwt");
-        verify(refreshTokenStore).consume("old-refresh");
+        verify(refreshTokenStore).consumeSession("old-refresh");
     }
 
     @Test
     void 쓸_수_없는_Refresh_토큰은_INVALID_REFRESH_TOKEN이다() {
-        when(refreshTokenStore.consume("used-or-fake")).thenReturn(Optional.empty());
-        when(refreshTokenStore.consume(null)).thenReturn(Optional.empty());
+        when(refreshTokenStore.consumeSession("used-or-fake")).thenReturn(Optional.empty());
+        when(refreshTokenStore.consumeSession(null)).thenReturn(Optional.empty());
 
         assertThat(catchBusiness(() -> service.refresh("used-or-fake")).getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
         assertThat(catchBusiness(() -> service.refresh(null)).getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
-        verify(jwtService, never()).issueAccessToken(any());
+        verify(jwtService, never()).issueAccessToken(any(), anyBoolean());
     }
 
     @Test
     void 토큰은_유효해도_회원이_사라졌으면_재발급하지_않는다() {
-        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, null)));
         when(userRepository.findById(7L)).thenReturn(Optional.empty());
 
         assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
@@ -281,13 +292,92 @@ class AuthServiceTest {
 
     @Test
     void 정지된_계정은_재발급할_수_없다() {
-        when(refreshTokenStore.consume("old-refresh")).thenReturn(Optional.of(7L));
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, null)));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.SUSPENDED)));
 
         assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
                 .isEqualTo(AuthErrorCode.ACCOUNT_SUSPENDED);
-        verify(jwtService, never()).issueAccessToken(any());
+        verify(jwtService, never()).issueAccessToken(any(), anyBoolean());
+    }
+
+    // ---- 관리자 2단계 인증 표시 ----
+
+    private User storedAdmin() {
+        User user = storedUser("password1", AccountStatus.ACTIVE);
+        ReflectionTestUtils.setField(user, "role", Role.ADMIN);
+        return user;
+    }
+
+    @Test
+    void 로그인은_관리자여도_2단계_인증_표시_없이_발급한다() {
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(storedAdmin()));
+        stubTokens();
+
+        service.login(new LoginRequest("user@example.com", "password1"));
+
+        verify(jwtService).issueAccessToken(any(User.class), eq(false));
+        verify(refreshTokenStore).issue(eq(7L), eq(null));
+    }
+
+    @Test
+    void 관리자의_재발급은_유효한_2단계_인증_표시를_이어받고_시각은_늘리지_않는다() {
+        java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-06T00:00:00Z");
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(storedAdmin()));
+        when(mfaSessions.isActive(verifiedAt)).thenReturn(true);
+        stubTokens();
+
+        service.refresh("old-refresh");
+
+        verify(jwtService).issueAccessToken(any(User.class), eq(true));
+        // 새 Refresh 토큰에도 처음 코드를 입력한 시각 그대로 담는다(재발급 때마다 늘어나면 12시간이 지나도 영영 다시 입력하지 않는다).
+        verify(refreshTokenStore).issue(7L, verifiedAt);
+    }
+
+    @Test
+    void 관리자의_2단계_인증_유효_시간이_지났으면_재발급에서_표시가_빠진다() {
+        java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-05T00:00:00Z");
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(storedAdmin()));
+        when(mfaSessions.isActive(verifiedAt)).thenReturn(false);
+        stubTokens();
+
+        service.refresh("old-refresh");
+
+        verify(jwtService).issueAccessToken(any(User.class), eq(false));
+        verify(refreshTokenStore).issue(eq(7L), eq(null));
+    }
+
+    @Test
+    void 관리자가_아니면_Refresh_토큰에_표시가_있어도_인정하지_않는다() {
+        java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-06T00:00:00Z");
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        when(userRepository.findById(7L))
+                .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
+        stubTokens();
+
+        service.refresh("old-refresh");
+
+        verify(jwtService).issueAccessToken(any(User.class), eq(false));
+    }
+
+    @Test
+    void 코드를_맞추면_지금_Refresh_토큰을_폐기하고_표시가_담긴_새_토큰을_발급한다() {
+        java.time.Instant now = java.time.Instant.parse("2026-11-06T09:00:00Z");
+        when(mfaSessions.now()).thenReturn(now);
+        stubTokens();
+
+        AuthResult result = service.issueMfaTokens(storedAdmin(), "current-refresh");
+
+        verify(refreshTokenStore).revoke("current-refresh");
+        verify(jwtService).issueAccessToken(any(User.class), eq(true));
+        verify(refreshTokenStore).issue(7L, now);
+        assertThat(result.refreshToken()).isEqualTo("refresh-raw");
     }
 
     @Test

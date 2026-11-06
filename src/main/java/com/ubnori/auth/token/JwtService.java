@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 public class JwtService {
 
     public static final String ROLE_CLAIM = "role";
+    public static final String MFA_CLAIM = "mfa";
 
     private final JwtEncoder encoder;
     private final JwtProperties properties;
@@ -27,15 +28,26 @@ public class JwtService {
     }
 
     public AccessToken issueAccessToken(User user) {
+        return issueAccessToken(user, false);
+    }
+
+    /**
+     * @param mfa 이 로그인이 2단계 인증(TOTP)을 마쳤는지. true면 {@code mfa} 클레임을 담는다. 관리자 API는 이 표시가 있어야 열린다(권한
+     *     판단은 DB의 등록 여부와 함께 한다).
+     */
+    public AccessToken issueAccessToken(User user, boolean mfa) {
         Instant now = clock.instant();
-        JwtClaimsSet claims =
+        JwtClaimsSet.Builder builder =
                 JwtClaimsSet.builder()
                         .issuer(properties.issuer())
                         .subject(String.valueOf(user.getId()))
                         .issuedAt(now)
                         .expiresAt(now.plus(properties.accessTokenTtl()))
-                        .claim(ROLE_CLAIM, user.getRole().name())
-                        .build();
+                        .claim(ROLE_CLAIM, user.getRole().name());
+        if (mfa) {
+            builder.claim(MFA_CLAIM, true);
+        }
+        JwtClaimsSet claims = builder.build();
         String value =
                 encoder.encode(
                                 JwtEncoderParameters.from(

@@ -32,13 +32,14 @@ class SchemaMigrationTest {
                         "verification_request",
                         "verification_document",
                         "admin_audit_log",
+                        "admin_totp",
                         "flyway_schema_history");
 
         List<String> applied =
                 jdbc.queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank",
                         String.class);
-        assertThat(applied).containsExactly("1", "2", "3");
+        assertThat(applied).containsExactly("1", "2", "3", "4");
     }
 
     @Test

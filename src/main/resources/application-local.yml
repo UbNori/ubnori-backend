@@ -35,3 +35,6 @@ ubnori:
     provider: log
     from: no-reply@ubnori.local
     app-url: ${APP_URL:http://localhost:5173}
+  mfa:
+    # 로컬 개발 전용 키. 개발·운영 서버는 반드시 MFA_ENCRYPTION_KEY 환경변수로 따로 만든 값을 쓴다.
+    encryption-key: ${MFA_ENCRYPTION_KEY:bG9jYWwtZGV2LW9ubHktbWZhLWtleS0zMmJ5dGVzISE=}

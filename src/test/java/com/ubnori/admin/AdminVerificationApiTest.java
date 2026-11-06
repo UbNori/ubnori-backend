@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -60,7 +61,7 @@ class AdminVerificationApiTest {
     @BeforeEach
     void setUp() throws Exception {
         university = saveUniversity("목록테스트대학교");
-        admin = memberWith("ACTIVE", "ADMIN");
+        admin = enrollMfa(mvc, memberWith("ACTIVE", "ADMIN"));
     }
 
     // ---- 도우미 ----

@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,6 +75,7 @@ class AdminReviewApiTest {
         changeDirectly(
                 "UPDATE users SET account_status = 'ACTIVE', role = 'ADMIN' WHERE id = ?",
                 admin.id());
+        admin = enrollMfa(mvc, admin);
 
         applicant = signupAndLogin(mvc, "심사신청");
         String pdf =
@@ -148,7 +150,11 @@ class AdminReviewApiTest {
 
     private int auditCount() {
         em.flush();
-        return jdbc.queryForObject("SELECT COUNT(*) FROM admin_audit_log", Integer.class);
+        // 준비 단계의 2단계 인증 등록 기록(ENABLE_MFA)은 세지 않고, 심사 기록만 센다.
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM admin_audit_log WHERE action IN"
+                        + " ('APPROVE_VERIFICATION', 'REJECT_VERIFICATION')",
+                Integer.class);
     }
 
     // ---- 승인 ----
@@ -198,7 +204,8 @@ class AdminReviewApiTest {
         em.flush();
         Map<String, Object> log =
                 jdbc.queryForMap(
-                        "SELECT admin_id, action, target_type, target_id, detail, ip_address FROM admin_audit_log");
+                        "SELECT admin_id, action, target_type, target_id, detail, ip_address FROM admin_audit_log"
+                                + " WHERE action = 'APPROVE_VERIFICATION'");
         assertThat(((Number) log.get("admin_id")).longValue()).isEqualTo(admin.id());
         assertThat(log.get("action")).isEqualTo("APPROVE_VERIFICATION");
         assertThat(log.get("target_type")).isEqualTo("VERIFICATION_REQUEST");
@@ -250,7 +257,9 @@ class AdminReviewApiTest {
                 .andExpect(jsonPath("$.data.rejectMemo").value("서류가 잘렸습니다"));
 
         em.flush();
-        Map<String, Object> log = jdbc.queryForMap("SELECT action, detail FROM admin_audit_log");
+        Map<String, Object> log =
+                jdbc.queryForMap(
+                        "SELECT action, detail FROM admin_audit_log WHERE action = 'REJECT_VERIFICATION'");
         assertThat(log.get("action")).isEqualTo("REJECT_VERIFICATION");
         assertThat(log.get("detail")).isEqualTo("반려: OTHER");
         assertThat(events.stream(VerificationReviewedEvent.class))

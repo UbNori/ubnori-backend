@@ -5,13 +5,17 @@ import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.LoginRequest;
 import com.ubnori.auth.dto.SignupRequest;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.mfa.MfaSessions;
 import com.ubnori.auth.token.JwtService;
 import com.ubnori.auth.token.RefreshTokenStore;
+import com.ubnori.auth.token.RefreshTokenStore.RefreshSession;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.user.AccountStatus;
+import com.ubnori.user.Role;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +34,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final RefreshTokenStore refreshTokenStore;
+    private final MfaSessions mfaSessions;
 
     /** 없는 이메일로 로그인할 때도 해시 비교를 한 번 하게 해, 응답 시간으로 가입 여부를 알아내지 못하게 한다. */
     private final String dummyHash;
@@ -38,11 +43,13 @@ public class AuthService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
-            RefreshTokenStore refreshTokenStore) {
+            RefreshTokenStore refreshTokenStore,
+            MfaSessions mfaSessions) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.refreshTokenStore = refreshTokenStore;
+        this.mfaSessions = mfaSessions;
         this.dummyHash = passwordEncoder.encode("ubnori-dummy-password");
     }
 
@@ -100,7 +107,7 @@ public class AuthService {
             throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
         }
         log.info("로그인 userId={}", user.getId());
-        return issueTokens(user);
+        return issueTokens(user, null);
     }
 
     /**
@@ -108,21 +115,26 @@ public class AuthService {
      * 계정은 여기서 막힌다.
      */
     public AuthResult refresh(String refreshToken) {
-        Long userId =
+        RefreshSession session =
                 refreshTokenStore
-                        .consume(refreshToken)
+                        .consumeSession(refreshToken)
                         .orElseThrow(
                                 () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
         User user =
                 userRepository
-                        .findById(userId)
+                        .findById(session.userId())
                         .orElseThrow(
                                 () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
         if (user.getAccountStatus() == AccountStatus.SUSPENDED) {
             throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
         }
         log.info("토큰 재발급 userId={}", user.getId());
-        return issueTokens(user);
+        // 관리자가 2단계 인증을 마친 로그인이면 그 표시를 이어받는다. 코드를 입력한 시각은 늘리지 않으므로 정해진 시간이 지나면 표시가 빠진다.
+        Instant mfaVerifiedAt =
+                user.getRole() == Role.ADMIN && mfaSessions.isActive(session.mfaVerifiedAt())
+                        ? session.mfaVerifiedAt()
+                        : null;
+        return issueTokens(user, mfaVerifiedAt);
     }
 
     /** 이 기기의 Refresh 토큰을 폐기한다. 이미 만료됐거나 없는 토큰이어도 성공으로 처리한다. */
@@ -130,9 +142,19 @@ public class AuthService {
         refreshTokenStore.revoke(refreshToken);
     }
 
-    private AuthResult issueTokens(User user) {
-        JwtService.AccessToken accessToken = jwtService.issueAccessToken(user);
-        String refreshToken = refreshTokenStore.issue(user.getId());
+    /**
+     * 관리자가 2단계 인증 코드를 맞췄을 때, 그 인증이 표시된 새 토큰 한 쌍을 발급한다. 지금 쓰던 Refresh 토큰은 폐기하고(같은 로그인을 이어 가므로) 새 것으로
+     * 바꾼다.
+     */
+    public AuthResult issueMfaTokens(User user, String previousRefreshToken) {
+        refreshTokenStore.revoke(previousRefreshToken);
+        return issueTokens(user, mfaSessions.now());
+    }
+
+    private AuthResult issueTokens(User user, Instant mfaVerifiedAt) {
+        JwtService.AccessToken accessToken =
+                jwtService.issueAccessToken(user, mfaVerifiedAt != null);
+        String refreshToken = refreshTokenStore.issue(user.getId(), mfaVerifiedAt);
         return new AuthResult(AuthResponse.of(user, accessToken), refreshToken);
     }
 

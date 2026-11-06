@@ -3,6 +3,7 @@ package com.ubnori.global.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ubnori.auth.AuthErrorCode;
+import com.ubnori.auth.mfa.MfaErrorCode;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.global.exception.ErrorCode;
 import com.ubnori.user.AccountStatus;
@@ -19,12 +20,23 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 /** 상태·역할 조합마다 어떤 규칙을 통과하고, 거부되면 어떤 이유 코드가 담기는지 표로 확인한다. */
 class AccountAccessTest {
 
-    private static Authentication member(Role role, AccountStatus status) {
-        List<GrantedAuthority> authorities =
-                List.of(
-                        new SimpleGrantedAuthority(AccountAuthorities.role(role)),
-                        new SimpleGrantedAuthority(AccountAuthorities.status(status)));
+    private static Authentication member(Role role, AccountStatus status, String... extra) {
+        List<GrantedAuthority> authorities = new java.util.ArrayList<>();
+        authorities.add(new SimpleGrantedAuthority(AccountAuthorities.role(role)));
+        authorities.add(new SimpleGrantedAuthority(AccountAuthorities.status(status)));
+        for (String authority : extra) {
+            authorities.add(new SimpleGrantedAuthority(authority));
+        }
         return UsernamePasswordAuthenticationToken.authenticated("1", "n/a", authorities);
+    }
+
+    /** 2단계 인증을 등록하고 이 로그인에서 코드까지 입력한 관리자. */
+    private static Authentication verifiedAdmin() {
+        return member(
+                Role.ADMIN,
+                AccountStatus.ACTIVE,
+                AccountAuthorities.MFA_ENROLLED,
+                AccountAuthorities.MFA_VERIFIED);
     }
 
     private static AuthorizationResult check(AccountAccess rule, Authentication authentication) {
@@ -42,13 +54,17 @@ class AccountAccessTest {
     }
 
     @Test
-    void 로그인하지_않았으면_세_규칙_모두_이유_없이_거부한다() {
+    void 로그인하지_않았으면_모든_규칙이_이유_없이_거부한다() {
         var anonymous =
                 new AnonymousAuthenticationToken(
                         "key", "anonymous", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS")));
 
         for (AccountAccess rule :
-                List.of(AccountAccess.active(), AccountAccess.signedIn(), AccountAccess.admin())) {
+                List.of(
+                        AccountAccess.active(),
+                        AccountAccess.signedIn(),
+                        AccountAccess.admin(),
+                        AccountAccess.adminSetup())) {
             AuthorizationResult result = check(rule, anonymous);
             assertThat(result.isGranted()).isFalse();
             // 이유가 없어야 진입점이 401(로그인 필요)로 응답한다.
@@ -87,8 +103,8 @@ class AccountAccessTest {
     }
 
     @Test
-    void 관리자_API는_ACTIVE_상태의_관리자만_쓸_수_있다() {
-        assertGranted(check(AccountAccess.admin(), member(Role.ADMIN, AccountStatus.ACTIVE)));
+    void 관리자_API는_2단계_인증까지_마친_ACTIVE_관리자만_쓸_수_있다() {
+        assertGranted(check(AccountAccess.admin(), verifiedAdmin()));
 
         // 일반 회원은 인증을 마쳤어도 거부, 아직 인증 전인 관리자 계정도 거부
         assertDenied(
@@ -97,10 +113,59 @@ class AccountAccessTest {
         assertDenied(
                 check(
                         AccountAccess.admin(),
-                        member(Role.ADMIN, AccountStatus.PENDING_VERIFICATION)),
+                        member(
+                                Role.ADMIN,
+                                AccountStatus.PENDING_VERIFICATION,
+                                AccountAuthorities.MFA_ENROLLED,
+                                AccountAuthorities.MFA_VERIFIED)),
                 CommonErrorCode.FORBIDDEN);
         assertDenied(
                 check(AccountAccess.admin(), member(Role.USER, AccountStatus.PENDING_VERIFICATION)),
+                CommonErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void 관리자라도_2단계_인증을_등록하지_않았으면_등록이_필요하다고_알린다() {
+        assertDenied(
+                check(AccountAccess.admin(), member(Role.ADMIN, AccountStatus.ACTIVE)),
+                MfaErrorCode.MFA_SETUP_REQUIRED);
+    }
+
+    @Test
+    void 등록은_했지만_이_로그인에서_코드를_입력하지_않았으면_코드_입력이_필요하다고_알린다() {
+        assertDenied(
+                check(
+                        AccountAccess.admin(),
+                        member(Role.ADMIN, AccountStatus.ACTIVE, AccountAuthorities.MFA_ENROLLED)),
+                MfaErrorCode.MFA_REQUIRED);
+    }
+
+    @Test
+    void 인증_표시만_있고_관리자가_아니면_열리지_않는다() {
+        assertDenied(
+                check(
+                        AccountAccess.admin(),
+                        member(
+                                Role.USER,
+                                AccountStatus.ACTIVE,
+                                AccountAuthorities.MFA_ENROLLED,
+                                AccountAuthorities.MFA_VERIFIED)),
+                CommonErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void 인증_등록_API는_코드를_입력하기_전의_관리자도_쓸_수_있지만_일반_회원은_못_쓴다() {
+        assertGranted(check(AccountAccess.adminSetup(), member(Role.ADMIN, AccountStatus.ACTIVE)));
+        assertGranted(check(AccountAccess.adminSetup(), verifiedAdmin()));
+
+        assertDenied(
+                check(AccountAccess.adminSetup(), member(Role.USER, AccountStatus.ACTIVE)),
+                CommonErrorCode.FORBIDDEN);
+        // 인증을 마치지 않은 관리자 계정은 등록도 못 한다.
+        assertDenied(
+                check(
+                        AccountAccess.adminSetup(),
+                        member(Role.ADMIN, AccountStatus.PENDING_VERIFICATION)),
                 CommonErrorCode.FORBIDDEN);
     }
 
@@ -111,7 +176,8 @@ class AccountAccessTest {
                     List.of(
                             AccountAccess.active(),
                             AccountAccess.signedIn(),
-                            AccountAccess.admin())) {
+                            AccountAccess.admin(),
+                            AccountAccess.adminSetup())) {
                 assertDenied(
                         check(rule, member(role, AccountStatus.SUSPENDED)),
                         AuthErrorCode.ACCOUNT_SUSPENDED);

@@ -74,3 +74,13 @@ ubnori:
   purge:
     # 보관 기간이 지난 증명서를 지우는 시각(초 분 시 일 월 요일, 서울 시각). 기본은 매일 새벽 4시. "-"로 두면 끈다.
     cron: ${PURGE_CRON:0 0 4 * * *}
+  mfa:
+    # 관리자 2단계 인증(TOTP). 비밀키를 DB에 저장할 때 쓰는 AES 키는 환경변수로만 받는다(base64로 적은 32바이트).
+    # 없거나 길이가 틀리면 서버가 뜨지 않는다. 만들기: openssl rand -base64 32
+    encryption-key: ${MFA_ENCRYPTION_KEY:}
+    issuer: 윱놀이
+    # 코드를 입력한 뒤 관리자 API를 쓸 수 있는 시간. 지나면 다시 입력한다(재발급으로 늘어나지 않는다).
+    session-ttl: 12h
+    # 이 횟수만큼 틀리면 lock-duration 동안 잠근다.
+    max-failures: 5
+    lock-duration: 15m

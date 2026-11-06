@@ -2,8 +2,11 @@ package com.ubnori.global.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.user.AccountAuthInfo;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.Role;
@@ -22,8 +25,20 @@ import org.springframework.security.oauth2.server.resource.InvalidBearerTokenExc
 class AccountAuthenticationConverterTest {
 
     @Mock UserRepository userRepository;
+    @Mock AdminTotpRepository totpRepository;
 
     record Info(Role getRole, AccountStatus getAccountStatus) implements AccountAuthInfo {}
+
+    private static Jwt jwtWithMfa(String subject, boolean mfa) {
+        return Jwt.withTokenValue("token")
+                .header("alg", "HS256")
+                .subject(subject)
+                .claim("role", "ADMIN")
+                .claim("mfa", mfa)
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(1800))
+                .build();
+    }
 
     private static Jwt jwt(String subject, String roleClaim) {
         return Jwt.withTokenValue("token")
@@ -42,7 +57,8 @@ class AccountAuthenticationConverterTest {
                 .thenReturn(Optional.of(new Info(Role.USER, AccountStatus.PENDING_VERIFICATION)));
 
         var authentication =
-                new AccountAuthenticationConverter(userRepository).convert(jwt("7", "ADMIN"));
+                new AccountAuthenticationConverter(userRepository, totpRepository)
+                        .convert(jwt("7", "ADMIN"));
 
         assertThat(authentication.getName()).isEqualTo("7");
         assertThat(authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority))
@@ -55,7 +71,8 @@ class AccountAuthenticationConverterTest {
                 .thenReturn(Optional.of(new Info(Role.ADMIN, AccountStatus.SUSPENDED)));
 
         var authentication =
-                new AccountAuthenticationConverter(userRepository).convert(jwt("7", "ADMIN"));
+                new AccountAuthenticationConverter(userRepository, totpRepository)
+                        .convert(jwt("7", "ADMIN"));
 
         assertThat(authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority))
                 .containsExactlyInAnyOrder("ROLE_ADMIN", "STATUS_SUSPENDED");
@@ -67,7 +84,7 @@ class AccountAuthenticationConverterTest {
 
         assertThatThrownBy(
                         () ->
-                                new AccountAuthenticationConverter(userRepository)
+                                new AccountAuthenticationConverter(userRepository, totpRepository)
                                         .convert(jwt("7", "USER")))
                 .isInstanceOf(InvalidBearerTokenException.class);
     }
@@ -76,8 +93,58 @@ class AccountAuthenticationConverterTest {
     void 회원_번호가_숫자가_아니면_거부한다() {
         assertThatThrownBy(
                         () ->
-                                new AccountAuthenticationConverter(userRepository)
+                                new AccountAuthenticationConverter(userRepository, totpRepository)
                                         .convert(jwt("abc", "USER")))
                 .isInstanceOf(InvalidBearerTokenException.class);
+    }
+
+    // ---- 관리자 2단계 인증 ----
+
+    private java.util.List<String> authoritiesOf(Jwt jwt) {
+        return new AccountAuthenticationConverter(userRepository, totpRepository)
+                .convert(jwt).getAuthorities().stream()
+                        .map(GrantedAuthority::getAuthority)
+                        .toList();
+    }
+
+    @Test
+    void 등록을_마친_관리자가_코드를_입력한_로그인이면_둘_다_담긴다() {
+        when(userRepository.findAuthInfoById(7L))
+                .thenReturn(Optional.of(new Info(Role.ADMIN, AccountStatus.ACTIVE)));
+        when(totpRepository.existsByUserIdAndEnabledAtIsNotNull(7L)).thenReturn(true);
+
+        assertThat(authoritiesOf(jwtWithMfa("7", true)))
+                .containsExactlyInAnyOrder(
+                        "ROLE_ADMIN", "STATUS_ACTIVE", "MFA_ENROLLED", "MFA_VERIFIED");
+    }
+
+    @Test
+    void 등록은_했지만_이_로그인에서_코드를_입력하지_않았으면_등록_표시만_담긴다() {
+        when(userRepository.findAuthInfoById(7L))
+                .thenReturn(Optional.of(new Info(Role.ADMIN, AccountStatus.ACTIVE)));
+        when(totpRepository.existsByUserIdAndEnabledAtIsNotNull(7L)).thenReturn(true);
+
+        assertThat(authoritiesOf(jwtWithMfa("7", false)))
+                .containsExactlyInAnyOrder("ROLE_ADMIN", "STATUS_ACTIVE", "MFA_ENROLLED");
+    }
+
+    @Test
+    void 토큰에_표시가_있어도_DB에_등록이_없으면_인정하지_않는다_운영자가_초기화한_경우() {
+        when(userRepository.findAuthInfoById(7L))
+                .thenReturn(Optional.of(new Info(Role.ADMIN, AccountStatus.ACTIVE)));
+        when(totpRepository.existsByUserIdAndEnabledAtIsNotNull(7L)).thenReturn(false);
+
+        assertThat(authoritiesOf(jwtWithMfa("7", true)))
+                .containsExactlyInAnyOrder("ROLE_ADMIN", "STATUS_ACTIVE");
+    }
+
+    @Test
+    void 관리자가_아니면_등록_여부를_조회하지도_않고_표시도_인정하지_않는다() {
+        when(userRepository.findAuthInfoById(7L))
+                .thenReturn(Optional.of(new Info(Role.USER, AccountStatus.ACTIVE)));
+
+        assertThat(authoritiesOf(jwtWithMfa("7", true)))
+                .containsExactlyInAnyOrder("ROLE_USER", "STATUS_ACTIVE");
+        verify(totpRepository, never()).existsByUserIdAndEnabledAtIsNotNull(7L);
     }
 }

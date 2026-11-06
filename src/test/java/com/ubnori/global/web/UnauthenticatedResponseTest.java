@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.global.config.SecurityConfig;
 import com.ubnori.global.exception.GlobalExceptionHandler;
@@ -35,6 +36,7 @@ class UnauthenticatedResponseTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean UserRepository userRepository;
+    @MockitoBean AdminTotpRepository adminTotpRepository;
 
     @Test
     void 로그인하지_않으면_401을_공통_형식으로_받는다() throws Exception {

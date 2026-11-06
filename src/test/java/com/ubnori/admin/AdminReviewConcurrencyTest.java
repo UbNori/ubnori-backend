@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,6 +55,7 @@ class AdminReviewConcurrencyTest {
                     id);
             jdbc.update("DELETE FROM verification_request WHERE user_id = ?", id);
         }
+        userIds.forEach(id -> jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", id));
         userIds.forEach(id -> jdbc.update("DELETE FROM users WHERE id = ?", id));
         if (universityId != null) {
             jdbc.update("DELETE FROM university WHERE id = ?", universityId);
@@ -66,7 +68,7 @@ class AdminReviewConcurrencyTest {
         jdbc.update(
                 "UPDATE users SET account_status = 'ACTIVE', role = 'ADMIN' WHERE id = ?",
                 admin.id());
-        return admin;
+        return enrollMfa(mvc, admin);
     }
 
     @Test

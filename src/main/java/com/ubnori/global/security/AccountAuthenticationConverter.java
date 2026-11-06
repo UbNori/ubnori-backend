@@ -1,7 +1,11 @@
 package com.ubnori.global.security;
 
+import com.ubnori.auth.mfa.AdminTotpRepository;
+import com.ubnori.auth.token.JwtService;
 import com.ubnori.user.AccountAuthInfo;
+import com.ubnori.user.Role;
 import com.ubnori.user.UserRepository;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.core.GrantedAuthority;
@@ -21,9 +25,12 @@ public class AccountAuthenticationConverter
         implements Converter<Jwt, AbstractOAuth2TokenAuthenticationToken<Jwt>> {
 
     private final UserRepository userRepository;
+    private final AdminTotpRepository totpRepository;
 
-    public AccountAuthenticationConverter(UserRepository userRepository) {
+    public AccountAuthenticationConverter(
+            UserRepository userRepository, AdminTotpRepository totpRepository) {
         this.userRepository = userRepository;
+        this.totpRepository = totpRepository;
     }
 
     @Override
@@ -32,12 +39,28 @@ public class AccountAuthenticationConverter
                 userRepository
                         .findAuthInfoById(userId(jwt))
                         .orElseThrow(() -> invalidToken("존재하지 않는 회원입니다."));
-        List<GrantedAuthority> authorities =
-                List.of(
-                        new SimpleGrantedAuthority(AccountAuthorities.role(info.getRole())),
-                        new SimpleGrantedAuthority(
-                                AccountAuthorities.status(info.getAccountStatus())));
+        List<GrantedAuthority> authorities = new ArrayList<>();
+        authorities.add(new SimpleGrantedAuthority(AccountAuthorities.role(info.getRole())));
+        authorities.add(
+                new SimpleGrantedAuthority(AccountAuthorities.status(info.getAccountStatus())));
+        if (info.getRole() == Role.ADMIN) {
+            addMfaAuthorities(authorities, jwt);
+        }
         return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
+    }
+
+    /**
+     * 관리자의 2단계 인증 상태. 등록 여부는 DB로 읽고(운영자가 초기화하면 바로 반영), 이 로그인이 코드를 입력했는지는 토큰의 mfa 표시로 본다. 표시가 있어도
+     * 등록이 없으면 인정하지 않는다.
+     */
+    private void addMfaAuthorities(List<GrantedAuthority> authorities, Jwt jwt) {
+        if (!totpRepository.existsByUserIdAndEnabledAtIsNotNull(userId(jwt))) {
+            return;
+        }
+        authorities.add(new SimpleGrantedAuthority(AccountAuthorities.MFA_ENROLLED));
+        if (Boolean.TRUE.equals(jwt.getClaimAsBoolean(JwtService.MFA_CLAIM))) {
+            authorities.add(new SimpleGrantedAuthority(AccountAuthorities.MFA_VERIFIED));
+        }
     }
 
     private static Long userId(Jwt jwt) {

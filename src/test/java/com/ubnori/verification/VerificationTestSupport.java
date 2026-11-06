@@ -4,10 +4,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.ubnori.auth.mfa.Totp;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -76,5 +78,41 @@ public final class VerificationTestSupport {
             throw new IllegalStateException("업로드 실패: " + response.statusCode());
         }
         return JsonPath.read(body, "$.data.key");
+    }
+
+    /** 2단계 인증을 등록하고 코드까지 입력해 얻은 토큰과, 이후 코드를 만들 때 쓸 비밀키. */
+    public record Mfa(String accessToken, byte[] secret) {}
+
+    /**
+     * 관리자가 2단계 인증을 실제 API로 등록해(setup → enable) 2단계 인증을 마친 토큰을 얻는다. 관리자 API를 부르는 테스트의 준비 단계다. 호출하기
+     * 전에 회원이 ACTIVE 관리자여야 한다.
+     */
+    public static Mfa enrollMfa(MockMvc mvc, String accessToken) throws Exception {
+        String setup =
+                mvc.perform(
+                                post("/api/auth/mfa/setup")
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        byte[] secret = Totp.fromBase32(JsonPath.read(setup, "$.data.secret"));
+        String code = Totp.codeAt(secret, Totp.stepAt(Instant.now()));
+        String enabled =
+                mvc.perform(
+                                post("/api/auth/mfa/enable")
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"code\":\"%s\"}".formatted(code)))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        return new Mfa(JsonPath.read(enabled, "$.data.accessToken"), secret);
+    }
+
+    /** {@link #enrollMfa(MockMvc, String)}를 회원 객체로 부른다. 2단계 인증을 마친 토큰을 가진 같은 회원을 돌려준다. */
+    public static Member enrollMfa(MockMvc mvc, Member member) throws Exception {
+        return new Member(member.id(), enrollMfa(mvc, member.accessToken()).accessToken());
     }
 }

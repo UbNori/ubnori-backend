@@ -13,6 +13,12 @@ public final class AccountAuthorities {
     public static final String ACTIVE = status(AccountStatus.ACTIVE);
     public static final String SUSPENDED = status(AccountStatus.SUSPENDED);
 
+    /** 관리자가 2단계 인증(TOTP)을 등록했다(DB 기준). */
+    public static final String MFA_ENROLLED = "MFA_ENROLLED";
+
+    /** 관리자가 이 로그인에서 2단계 인증 코드를 입력했고, 등록도 그대로 유효하다. */
+    public static final String MFA_VERIFIED = "MFA_VERIFIED";
+
     private AccountAuthorities() {}
 
     public static String role(Role role) {

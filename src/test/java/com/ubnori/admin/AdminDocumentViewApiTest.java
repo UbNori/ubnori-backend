@@ -1,5 +1,6 @@
 package com.ubnori.admin;
 
+import static com.ubnori.verification.VerificationTestSupport.enrollMfa;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,6 +72,7 @@ class AdminDocumentViewApiTest {
         changeDirectly(
                 "UPDATE users SET account_status = 'ACTIVE', role = 'ADMIN' WHERE id = ?",
                 admin.id());
+        admin = enrollMfa(mvc, admin);
 
         // 신청자는 실제 흐름(업로드 URL → 파일 올리기 → 신청)으로 신청한다.
         Member applicant = signupAndLogin(mvc, "열람신청");
@@ -116,7 +118,7 @@ class AdminDocumentViewApiTest {
     private List<Map<String, Object>> auditRows() {
         return jdbc.queryForList(
                 "SELECT admin_id, action, target_type, target_id, detail, ip_address, created_at"
-                        + " FROM admin_audit_log ORDER BY id");
+                        + " FROM admin_audit_log WHERE action = 'VIEW_DOCUMENT' ORDER BY id");
     }
 
     @Test

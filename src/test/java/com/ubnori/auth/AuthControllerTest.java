@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ubnori.auth.dto.AuthResponse;
 import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.auth.token.JwtConfig;
 import com.ubnori.auth.token.RefreshTokenCookies;
 import com.ubnori.global.config.SecurityConfig;
@@ -53,6 +54,7 @@ class AuthControllerTest {
     @MockitoBean AuthService authService;
 
     @MockitoBean UserRepository userRepository;
+    @MockitoBean AdminTotpRepository adminTotpRepository;
 
     private static AuthResult authResult() {
         return new AuthResult(
