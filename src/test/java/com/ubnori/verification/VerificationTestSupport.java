@@ -5,12 +5,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.ubnori.auth.mfa.Totp;
+import com.ubnori.consent.ConsentPolicy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,7 +27,32 @@ public final class VerificationTestSupport {
 
     public record Member(long id, String accessToken) {}
 
+    /** 가입·로그인하고 필수 약관에도 동의한 회원. 학적 인증 신청 테스트는 대부분 이 회원으로 시작한다. */
     public static Member signupAndLogin(MockMvc mvc, String prefix) throws Exception {
+        Member member = signupAndLoginWithoutConsent(mvc, prefix);
+        agreeToAll(mvc, member);
+        return member;
+    }
+
+    /** 현재 버전의 필수 약관 3종에 모두 동의한다(실제 API로). */
+    public static void agreeToAll(MockMvc mvc, Member member) throws Exception {
+        String items =
+                ConsentPolicy.CURRENT_VERSIONS.entrySet().stream()
+                        .map(
+                                e ->
+                                        "{\"type\":\"%s\",\"version\":\"%s\"}"
+                                                .formatted(e.getKey(), e.getValue()))
+                        .collect(Collectors.joining(","));
+        mvc.perform(
+                        post("/api/consents")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member.accessToken())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"items\":[" + items + "]}"))
+                .andExpect(status().isOk());
+    }
+
+    /** 가입·로그인만 한 회원(약관 동의 전). */
+    public static Member signupAndLoginWithoutConsent(MockMvc mvc, String prefix) throws Exception {
         int n = SEQUENCE.incrementAndGet();
         String email = prefix + n + "@example.com";
         mvc.perform(

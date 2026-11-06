@@ -58,6 +58,7 @@ class AdminDocumentAtomicityTest {
                 applicantId);
         jdbc.update("DELETE FROM verification_request WHERE user_id = ?", applicantId);
         jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", adminId);
+        jdbc.update("DELETE FROM user_consent WHERE user_id IN (?, ?)", adminId, applicantId);
         jdbc.update("DELETE FROM users WHERE id IN (?, ?)", adminId, applicantId);
         jdbc.update("DELETE FROM university WHERE id = ?", universityId);
     }

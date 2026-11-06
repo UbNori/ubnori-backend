@@ -1,6 +1,8 @@
 package com.ubnori.verification;
 
+import static com.ubnori.verification.VerificationTestSupport.agreeToAll;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
+import static com.ubnori.verification.VerificationTestSupport.signupAndLoginWithoutConsent;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -176,6 +178,34 @@ class VerificationApplyApiTest {
                 .andExpect(jsonPath("$.data.accountStatus").value("UNDER_REVIEW"))
                 .andExpect(jsonPath("$.data.request.status").value("SUBMITTED"))
                 .andExpect(jsonPath("$.data.request.academicStatus").value("ON_LEAVE"));
+    }
+
+    @Test
+    void 필수_약관에_동의하지_않았으면_신청할_수_없다() throws Exception {
+        Member member = signupAndLoginWithoutConsent(mvc, "미동의");
+        String key = upload(mvc, member, "application/pdf", PDF);
+
+        apply(member, body(universityId, "ENROLLED", key))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.error.code").value("CONSENT_REQUIRED"));
+        assertThat(accountStatus(member)).isNotEqualTo("UNDER_REVIEW");
+
+        // 동의하면 같은 파일로 바로 신청된다
+        agreeToAll(mvc, member);
+        apply(member, body(universityId, "ENROLLED", key)).andExpect(status().isCreated());
+    }
+
+    @Test
+    void 약관_버전이_올라가_다시_동의하지_않았으면_신청할_수_없다() throws Exception {
+        Member member = signupAndLogin(mvc, "옛버전");
+        changeDirectly(
+                "UPDATE user_consent SET version = '1999-01-01' WHERE user_id = ? AND consent_type = 'DOCUMENT_COLLECTION'",
+                member.id());
+        String key = upload(mvc, member, "application/pdf", PDF);
+
+        apply(member, body(universityId, "ENROLLED", key))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.error.code").value("CONSENT_REQUIRED"));
     }
 
     @Test

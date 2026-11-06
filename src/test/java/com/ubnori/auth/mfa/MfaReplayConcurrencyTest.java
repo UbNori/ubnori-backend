@@ -47,6 +47,7 @@ class MfaReplayConcurrencyTest {
         if (adminId != null) {
             jdbc.update("DELETE FROM admin_audit_log WHERE admin_id = ?", adminId);
             jdbc.update("DELETE FROM admin_totp WHERE user_id = ?", adminId);
+            jdbc.update("DELETE FROM user_consent WHERE user_id = ?", adminId);
             jdbc.update("DELETE FROM users WHERE id = ?", adminId);
             redis.delete("mfa-fail:" + adminId);
         }

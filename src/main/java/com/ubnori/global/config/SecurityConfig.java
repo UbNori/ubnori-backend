@@ -46,7 +46,7 @@ public class SecurityConfig {
     private static final String[] PUBLIC_GET_PATHS = {"/api/universities"};
 
     /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
-    private static final String[] ONBOARDING_PATHS = {"/api/verifications/**"};
+    private static final String[] ONBOARDING_PATHS = {"/api/verifications/**", "/api/consents/**"};
 
     private final UserRepository userRepository;
     private final AdminTotpRepository adminTotpRepository;
