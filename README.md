@@ -132,6 +132,7 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 | 이름 | 용도 |
 | --- | --- |
 | `JWT_SECRET` | Access 토큰 서명 키. **32바이트 이상**, 없거나 짧으면 서버가 뜨지 않는다. `local` 프로파일에는 개발용 기본값이 있다. 개발·운영 서버는 따로 만든 값을 쓴다 |
+| `GAME_FLAT_PROBABILITY` | 윷가락 하나의 평평한 면이 나올 확률(0 초과 1 미만, 기본 0.5). 올리면 윷·걸이 늘고 모가 줄어든다. 범위를 벗어나면 서버가 뜨지 않는다 (`ubnori.game.flat-probability`) |
 
 ```bash
 openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
