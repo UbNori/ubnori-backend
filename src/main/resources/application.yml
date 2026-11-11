@@ -84,3 +84,6 @@ ubnori:
     # 이 횟수만큼 틀리면 lock-duration 동안 잠근다.
     max-failures: 5
     lock-duration: 15m
+  game:
+    # 윷가락 하나의 평평한 면이 나올 확률(0 초과 1 미만). 표준은 0.5. 올리면 윷·걸이 늘고 모가 줄어든다.
+    flat-probability: ${GAME_FLAT_PROBABILITY:0.5}
