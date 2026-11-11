@@ -19,6 +19,9 @@ gradle-app.setting
 .project
 # JDT-specific (Eclipse Java Development Tools)
 .classpath
+# VS Code·Eclipse의 Java 확장이 만드는 컴파일 출력과 설정(Gradle 빌드는 build/를 쓴다)
+bin/
+.settings/
 
 ### 로컬 환경변수 ###
 .env
