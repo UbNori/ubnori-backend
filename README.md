@@ -362,3 +362,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 ## 패키지 구조
 
 도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `match`, `ranking`, `admin`, 공통은 `global`.
+
+### 윷 규칙 엔진 (`game.engine`)
+
+윷판·던지기·이동·잡기·날기 같은 **규칙은 Spring에 의존하지 않는 순수 Java**(`com.ubnori.game.engine`)로 둔다. 규칙을 빠르게 단위 테스트하고 서버 어디서든 같은 판정을 쓰기 위해서이며, 엔진 소스가 프레임워크를 import하지 않는지는 `EnginePurityTest`가 지킨다. **칸 번호·지름길·빽도 규칙은 [docs/game-board.md](docs/game-board.md)**에 있고, 프런트 말판과 서버 이벤트는 이 번호를 기준으로 한다.
