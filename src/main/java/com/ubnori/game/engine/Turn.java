@@ -2,6 +2,7 @@ package com.ubnori.game.engine;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 한 편의 한 차례. 던지기 → (윷·모면 더 던짐) → 적립한 결과를 원하는 순서로 말에 나누어 이동의 흐름을 관리한다. 불변이라 던지거나 움직일 때마다 새 {@link
@@ -12,8 +13,8 @@ import java.util.List;
  * <ol>
  *   <li>{@link Phase#THROW}: 던질 기회가 남아 있으면 던진다. 윷·모는 결과를 쌓고 던질 기회를 하나 더 준다.
  *   <li>{@link Phase#MOVE}: 던지기가 끝나면 쌓인 결과를 하나씩 골라 말에 쓴다. 이동 중에는 던지지 않는다.
- *   <li>쓴 결과가 다 떨어지면 {@link Phase#END}(차례 끝). 단, 상대 말을 잡아 얻은 <b>추가 던지기</b>({@link
- *       #withBonusThrow})가 있으면 쌓인 결과를 <b>모두 쓴 뒤에</b> 다시 {@link Phase#THROW}로 돌아간다.
+ *   <li>쓴 결과가 다 떨어지면 {@link Phase#END}(차례 끝). 단, 상대 말을 잡아 얻은 <b>추가 던지기</b>가 있으면 쌓인 결과를 <b>모두 쓴
+ *       뒤에</b> 다시 {@link Phase#THROW}로 돌아간다.
  * </ol>
  *
  * <h2>쓸 수 없는 결과는 버린다</h2>
@@ -22,7 +23,7 @@ import java.util.List;
  *
  * @param pending 쌓아 둔 던지기 결과(던진 순서)
  * @param throwsLeft 지금 던질 수 있는 횟수(처음 1, 윷·모가 나올 때마다 +1)
- * @param bonusThrows 쌓인 결과를 다 쓴 뒤 던질 추가 기회(상대 말을 잡을 때마다 +1, #23)
+ * @param bonusThrows 쌓인 결과를 다 쓴 뒤 던질 추가 기회(상대 말을 잡을 때마다 +1)
  */
 public record Turn(List<YutResult> pending, int throwsLeft, int bonusThrows) {
 
@@ -69,14 +70,24 @@ public record Turn(List<YutResult> pending, int throwsLeft, int bonusThrows) {
         return new Thrown(new Turn(pending, left, bonusThrows).settled(side), result);
     }
 
+    /** 잡기가 없는 이동. {@link #move(Side, YutResult, int, Predicate)} 참고. */
+    public Moved move(Side side, YutResult result, int pieceId) {
+        return move(side, result, pieceId, step -> false);
+    }
+
     /**
-     * 쌓인 결과 하나를 말 하나에 쓴다.
+     * 쌓인 결과 하나를 말에 쓴다.
+     *
+     * <p>이 이동이 상대 말을 잡았는지는 상대 편을 아는 쪽({@link Game})이 {@code captures}로 알려 준다. 잡았다면 추가 던지기를 먼저 더한
+     * <b>뒤에</b> 차례를 정산한다. 정산한 다음에 더하면, 앞서 받은 추가 던지기가 먼저 열려 버려 같은 적립 묶음에서 두 번 잡았을 때 잡은 순서에 따라 흐름이
+     * 달라진다.
      *
      * @param result 쌓인 결과 중 쓸 것(같은 결과가 여럿이면 하나만 쓴다)
+     * @param captures 이 이동으로 상대 말을 잡는지. 잡으면 몇 개를 잡든 추가 던지기 한 번
      * @throws IllegalStateException 움직일 때가 아닐 때
      * @throws IllegalArgumentException 쌓이지 않은 결과이거나 그 말이 쓸 수 없는 결과일 때
      */
-    public Moved move(Side side, YutResult result, int pieceId) {
+    public Moved move(Side side, YutResult result, int pieceId, Predicate<MoveStep> captures) {
         if (phase() != Phase.MOVE) {
             throw new IllegalStateException("지금은 움직일 때가 아니다: " + phase());
         }
@@ -86,13 +97,9 @@ public record Turn(List<YutResult> pending, int throwsLeft, int bonusThrows) {
         Side.Moved moved = side.move(pieceId, result);
         List<YutResult> rest = new ArrayList<>(pending);
         rest.remove(result);
-        Turn next = new Turn(rest, throwsLeft, bonusThrows).settled(moved.side());
+        int bonus = bonusThrows + (captures.test(moved.step()) ? 1 : 0);
+        Turn next = new Turn(rest, throwsLeft, bonus).settled(moved.side());
         return new Moved(next, moved.side(), moved.step());
-    }
-
-    /** 상대 말을 잡았을 때: 쌓인 결과를 다 쓴 뒤 던질 기회를 하나 더 준다. */
-    public Turn withBonusThrow() {
-        return new Turn(pending, throwsLeft, bonusThrows + 1);
     }
 
     /**

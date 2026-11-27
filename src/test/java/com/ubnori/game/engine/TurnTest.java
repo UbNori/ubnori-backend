@@ -99,7 +99,7 @@ class TurnTest {
         Turn.Moved second = first.turn().move(first.side(), YutResult.YUT, 0);
         assertThat(second.side().piece(0).node()).isEqualTo(4);
         assertThat(second.turn().phase()).isEqualTo(Turn.Phase.END);
-        assertThat(second.step().pieceId()).isZero();
+        assertThat(second.step().pieceIds()).containsExactly(0);
         assertThat(second.step().result()).isEqualTo(YutResult.YUT);
     }
 
@@ -175,7 +175,7 @@ class TurnTest {
     @Test
     void 추가_던지기는_쌓인_결과를_다_쓴_뒤에_열린다() {
         Side side = Side.initial();
-        Turn turn = new Turn(List.of(YutResult.DO, YutResult.GAE), 0, 0).withBonusThrow();
+        Turn turn = new Turn(List.of(YutResult.DO, YutResult.GAE), 0, 1);
         assertThat(turn.bonusThrows()).isEqualTo(1);
         assertThat(turn.phase()).isEqualTo(Turn.Phase.MOVE);
 
@@ -191,7 +191,7 @@ class TurnTest {
 
     @Test
     void 추가_던지기가_여럿_쌓이면_다_쓴_뒤_그만큼_던진다() {
-        Turn turn = new Turn(List.of(YutResult.DO), 0, 0).withBonusThrow().withBonusThrow();
+        Turn turn = new Turn(List.of(YutResult.DO), 0, 2);
 
         Turn.Moved moved = turn.move(Side.initial(), YutResult.DO, 0);
 
@@ -219,6 +219,29 @@ class TurnTest {
         assertThat(after.pending()).isEmpty();
         assertThat(after.phase()).isEqualTo(Turn.Phase.THROW);
         assertThat(after.throwsLeft()).isEqualTo(1);
+    }
+
+    @Test
+    void 마지막_결과로_잡으면_바로_던지기가_열린다() {
+        Turn turn = new Turn(List.of(YutResult.DO), 0, 0);
+
+        Turn.Moved moved = turn.move(Side.initial(), YutResult.DO, 0, step -> true);
+
+        assertThat(moved.turn().phase()).isEqualTo(Turn.Phase.THROW);
+        assertThat(moved.turn().throwsLeft()).isEqualTo(1);
+        assertThat(moved.turn().bonusThrows()).isZero();
+    }
+
+    @Test
+    void 두_번_잡고_두_번째가_마지막_결과여도_두_번을_함께_던진다() {
+        // 첫 잡기의 보너스가 먼저 열려 버리면 던지고-쓰고-던지기가 되어 잡은 순서에 따라 흐름이 달라진다
+        Turn turn = new Turn(List.of(YutResult.DO, YutResult.GAE), 0, 0);
+
+        Turn.Moved first = turn.move(Side.initial(), YutResult.DO, 0, step -> true);
+        Turn.Moved second = first.turn().move(first.side(), YutResult.GAE, 0, step -> true);
+
+        assertThat(second.turn().throwsLeft()).isEqualTo(2);
+        assertThat(second.turn().bonusThrows()).isZero();
     }
 
     @Test

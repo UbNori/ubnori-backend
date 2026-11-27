@@ -366,4 +366,4 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 
 ### 윷 규칙 엔진 (`game.engine`)
 
-윷판·던지기·이동·잡기·날기 같은 **규칙은 Spring에 의존하지 않는 순수 Java**(`com.ubnori.game.engine`)로 둔다. 규칙을 빠르게 단위 테스트하고 서버 어디서든 같은 판정을 쓰기 위해서이며, 엔진 소스가 프레임워크를 import하지 않는지는 `EnginePurityTest`가 지킨다. **칸 번호·지름길·빽도 규칙은 [docs/game-board.md](docs/game-board.md)**에 있고, 프런트 말판과 서버 이벤트는 이 번호를 기준으로 한다.
+윷판·던지기·이동·잡기·날기 같은 **규칙은 Spring에 의존하지 않는 순수 Java**(`com.ubnori.game.engine`)로 둔다. 규칙을 빠르게 단위 테스트하고 서버 어디서든 같은 판정을 쓰기 위해서이며, 엔진 소스가 프레임워크를 import하지 않는지는 `EnginePurityTest`가 지킨다. 게임 한 판은 `Game`(불변) 하나로 다룬다: 던지기·이동을 요청하면 새 `Game`과 일어난 사건(`GameEvent`)이 나온다. **엔진의 줄·분기 커버리지는 90% 이상**이어야 하며 `./gradlew build`(CI 포함)가 JaCoCo로 검사한다(보고서 `build/reports/jacoco/test/html/index.html`). **칸 번호·지름길·빽도·잡기·업기·승리 규칙과 사건 형식은 [docs/game-board.md](docs/game-board.md)**에 있고, 프런트 말판과 서버 이벤트는 이 번호를 기준으로 한다.
