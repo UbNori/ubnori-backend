@@ -1,5 +1,6 @@
 plugins {
 	id 'java'
+	id 'jacoco'
 	id 'org.springframework.boot' version '4.1.2'
 	id 'io.spring.dependency-management' version '1.1.7'
 	id 'com.diffplug.spotless' version '8.10.4'
@@ -64,6 +65,43 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+	finalizedBy 'jacocoTestReport'
+}
+
+// 윷 규칙 엔진은 게임의 판정 기준이라 커버리지(줄·분기 90%)를 지킨다. 보고서와 검사 모두 엔진 클래스만 본다.
+// 검사는 check(=build)에 연결해 CI에서도 막는다. 보고서: build/reports/jacoco/test/html/index.html
+def engineClasses = sourceSets.main.output.asFileTree.matching {
+	include 'com/ubnori/game/engine/**/*.class'
+}
+
+tasks.named('jacocoTestReport') {
+	dependsOn 'test'
+	classDirectories.setFrom(engineClasses)
+	reports {
+		xml.required = true
+		html.required = true
+	}
+}
+
+tasks.named('jacocoTestCoverageVerification') {
+	dependsOn 'test'
+	classDirectories.setFrom(engineClasses)
+	violationRules {
+		rule {
+			limit {
+				counter = 'LINE'
+				minimum = 0.90
+			}
+			limit {
+				counter = 'BRANCH'
+				minimum = 0.90
+			}
+		}
+	}
+}
+
+tasks.named('check') {
+	dependsOn 'jacocoTestCoverageVerification'
 }
 
 spotless {
