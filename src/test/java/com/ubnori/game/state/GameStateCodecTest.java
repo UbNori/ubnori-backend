@@ -1,0 +1,121 @@
+package com.ubnori.game.state;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ubnori.game.engine.Game;
+import com.ubnori.game.engine.Piece;
+import com.ubnori.game.engine.PieceState;
+import com.ubnori.game.engine.RandomThrower;
+import com.ubnori.game.engine.Side;
+import com.ubnori.game.engine.ThrowOdds;
+import com.ubnori.game.engine.Thrower;
+import com.ubnori.game.engine.Turn;
+import com.ubnori.game.engine.YutResult;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+
+/** 저장 형식이 상태를 잃지 않는지, 그리고 이미 저장된 게임을 앞으로도 읽을 수 있는지 확인한다. */
+class GameStateCodecTest {
+
+    private static final String ID = "11111111-2222-3333-4444-555555555555";
+
+    private final GameStateCodec codec = new GameStateCodec();
+
+    @Test
+    void 무작위로_끝까지_둔_게임의_모든_순간이_그대로_복원된다() {
+        int checked = 0;
+        for (long seed = 0; seed < 200; seed += 1) {
+            Random random = new Random(seed);
+            Thrower thrower = new RandomThrower(random, ThrowOdds.STANDARD_FLAT_PROBABILITY);
+            GameSession session = new GameSession(ID, List.of(10L, 20L), 0, Game.start(0));
+            for (int step = 0; !session.game().isOver(); step += 1) {
+                assertThat(step).as("seed %d의 게임이 끝나지 않는다", seed).isLessThan(5_000);
+                session = session.advance(playAny(session.game(), thrower, random));
+
+                assertThat(codec.decode(codec.encode(session))).isEqualTo(session);
+                checked += 1;
+            }
+        }
+        assertThat(checked).isGreaterThan(5_000);
+    }
+
+    /** 이 문자열은 운영 중 Redis에 남아 있을 수 있는 형식이다. 이 테스트가 깨지면 형식 버전을 올려야 한다. */
+    @Test
+    void 버전_1로_저장된_게임을_읽는다() {
+        String stored =
+                """
+                {"version":1,"gameId":"%s","playerIds":[10,20],"seq":7,"currentSeat":1,
+                 "winnerSeat":null,
+                 "turn":{"pending":["MO","BACK_DO"],"throwsLeft":0,"bonusThrows":1},
+                 "sides":[
+                   [{"state":"ON_BOARD","trail":[0,1,2]},{"state":"FINISHED","trail":[]},
+                    {"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]}],
+                   [{"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]},
+                    {"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]}]]}
+                """
+                        .formatted(ID);
+
+        GameSession session = codec.decode(stored);
+
+        List<Piece> pieces = new ArrayList<>(Side.initial().pieces());
+        pieces.set(0, new Piece(0, PieceState.ON_BOARD, List.of(0, 1, 2)));
+        pieces.set(1, new Piece(1, PieceState.FINISHED, List.of()));
+        Game expected =
+                new Game(
+                        List.of(new Side(pieces), Side.initial()),
+                        1,
+                        new Turn(List.of(YutResult.MO, YutResult.BACK_DO), 0, 1),
+                        null);
+        assertThat(session).isEqualTo(new GameSession(ID, List.of(10L, 20L), 7, expected));
+    }
+
+    @Test
+    void 저장할_때는_형식_버전을_적는다() {
+        GameSession session = new GameSession(ID, List.of(10L, 20L), 0, Game.start(1));
+
+        assertThat(codec.encode(session)).contains("\"version\":1");
+    }
+
+    @Test
+    void 모르는_형식_버전은_읽지_않는다() {
+        String newer =
+                codec.encode(new GameSession(ID, List.of(10L, 20L), 0, Game.start(0)))
+                        .replace("\"version\":1", "\"version\":2");
+
+        assertThatThrownBy(() -> codec.decode(newer))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("2");
+    }
+
+    @Test
+    void 규칙상_불가능한_저장값은_읽지_않는다() {
+        String broken =
+                codec.encode(new GameSession(ID, List.of(10L, 20L), 0, Game.start(0)))
+                        .replaceFirst(
+                                "\\{\"state\":\"WAITING\",\"trail\":\\[]}",
+                                "{\"state\":\"ON_BOARD\",\"trail\":[]}");
+
+        assertThatThrownBy(() -> codec.decode(broken)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static Game playAny(Game game, Thrower thrower, Random random) {
+        int seat = game.currentSeat();
+        if (game.turn().phase() == Turn.Phase.THROW) {
+            return game.throwSticks(seat, thrower).game();
+        }
+        record Choice(YutResult result, int pieceId) {}
+        List<Choice> choices = new ArrayList<>();
+        for (YutResult result : game.turn().pending()) {
+            for (Piece piece : game.side(seat).pieces()) {
+                if (game.side(seat).canUse(piece, result)) {
+                    choices.add(new Choice(result, piece.id()));
+                }
+            }
+        }
+        Choice choice = choices.get(random.nextInt(choices.size()));
+        return game.move(seat, choice.result(), choice.pieceId()).game();
+    }
+}
