@@ -35,7 +35,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "ubnori.cors.allowed-origins=http://localhost:5173")
+        properties = {
+            "ubnori.cors.allowed-origins=http://localhost:5173",
+            // CI에서만 가끔 ERROR 프레임이 안 오는 사례의 원인을 찾기 위한 로그(실패 보고서에 남는다).
+            "logging.level.org.springframework.web.socket.messaging=DEBUG"
+        })
 @AutoConfigureMockMvc
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class StompDestinationIntegrationTest {
@@ -182,7 +186,11 @@ class StompDestinationIntegrationTest {
         try (RawStompClient client = connected(a)) {
             client.sendRaw(RawStompClient.subscribe(destination));
 
-            assertError(client.next(), "FORBIDDEN");
+            Frame frame = client.next();
+            assertThat(frame)
+                    .as("ERROR 프레임이 오지 않았다: 구독 주소=%s, 연결 열림=%s", destination, client.isOpen())
+                    .isNotNull();
+            assertError(frame, "FORBIDDEN");
             assertThat(client.awaitClose(RawStompClient.WAIT)).isNotNull();
         }
     }
