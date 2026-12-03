@@ -40,8 +40,11 @@ public class SecurityConfig {
         "/api/auth/signup", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"
     };
 
-    /** 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 조회 API. GET으로만 열려 있다. */
-    private static final String[] PUBLIC_GET_PATHS = {"/api/universities"};
+    /**
+     * 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 조회 API, 그리고 웹소켓 접속. GET으로만 열려 있다. 브라우저는 웹소켓을 시작할 때 헤더(토큰)를 보낼 수
+     * 없으므로 접속 자체는 열어 두고, 진짜 인증은 STOMP CONNECT 프레임에서 한다(realtime 패키지).
+     */
+    private static final String[] PUBLIC_GET_PATHS = {"/api/universities", "/ws"};
 
     /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
     private static final String[] ONBOARDING_PATHS = {"/api/verifications/**", "/api/consents/**"};
