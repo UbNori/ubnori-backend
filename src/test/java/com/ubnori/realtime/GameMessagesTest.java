@@ -97,13 +97,11 @@ class GameMessagesTest {
     }
 
     @Test
-    void 이모티콘_메시지는_지금_상태_번호와_자리와_코드를_담는다() {
-        String actual =
-                json.writeValueAsString(GameMessages.EmotedMessage.of("g1", 7, 1, Emote.GG));
+    void 이모티콘_메시지는_상태_번호_없이_자리와_코드만_담는다() {
+        String actual = json.writeValueAsString(GameMessages.EmotedMessage.of("g1", 1, Emote.GG));
 
         assertThat(actual)
-                .isEqualTo(
-                        "{\"type\":\"EMOTED\",\"gameId\":\"g1\",\"seq\":7,\"seat\":1,\"emote\":\"GG\"}");
+                .isEqualTo("{\"type\":\"EMOTED\",\"gameId\":\"g1\",\"seat\":1,\"emote\":\"GG\"}");
     }
 
     @Test

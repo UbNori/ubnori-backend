@@ -553,7 +553,7 @@ class GameEventIntegrationTest {
         String expected =
                 "{\"type\":\"EMOTED\",\"gameId\":\""
                         + game.gameId()
-                        + "\",\"seq\":0,\"seat\":0,\"emote\":\"GG\"}";
+                        + "\",\"seat\":0,\"emote\":\"GG\"}";
 
         room.send(0, "emote", "{\"emote\":\"GG\"}");
         assertThat(room.message(0).body()).isEqualTo(expected);
@@ -568,7 +568,8 @@ class GameEventIntegrationTest {
         JsonNode fromB = room.json(1);
         room.json(0);
         assertThat(fromB.get("seat").intValue()).isEqualTo(1);
-        assertThat(fromB.get("seq").longValue()).isZero();
+        // 이모티콘 방송에는 상태 번호가 없다: 클라이언트의 순서 처리(ACTION의 seq)와 섞이지 않게 한다.
+        assertThat(fromB.has("seq")).isFalse();
 
         // 쿨다운이 지나면 다시 보낼 수 있다.
         Thread.sleep(900);

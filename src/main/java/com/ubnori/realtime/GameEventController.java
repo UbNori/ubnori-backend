@@ -117,9 +117,7 @@ class GameEventController {
                     if (!cooldown.tryAcquire(gameId, userId)) {
                         throw new BusinessException(GameActionErrorCode.EMOTE_COOLDOWN);
                     }
-                    broadcast(
-                            gameId,
-                            GameMessages.EmotedMessage.of(gameId, session.seq(), seat, emote));
+                    broadcast(gameId, GameMessages.EmotedMessage.of(gameId, seat, emote));
                 });
     }
 

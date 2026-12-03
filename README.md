@@ -415,11 +415,11 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
    "finished":false,"returnedToWaiting":false,"stackedWith":[]},
    "turn":{"pending":[],"throwsLeft":0,"bonusThrows":0}},
   {"type":"TURN_CHANGED","seat":1}]}
-{"type":"EMOTED","gameId":"…","seq":7,"seat":1,"emote":"GG"}
+{"type":"EMOTED","gameId":"…","seat":1,"emote":"GG"}
 ```
 
 - `ACTION` 하나가 던지기·이동 **한 번**이다. `seq`는 이 행동을 반영한 **뒤**의 상태 번호이고 행동마다 1씩 는다. `events`는 일어난 순서대로다: 이동 → 잡기 → 학년 진급 → 게임 끝 또는 차례 넘김. 종류는 `THROWN`, `MOVED`, `CAPTURED`, `GRADE_UP`, `TURN_CHANGED`, `GAME_OVER`(필드는 `GameMessages`와 `GameMessagesTest`가 글자 그대로 고정한다). 값이 없는 필드(예: 날기의 `to`)도 빼지 않고 `null`로 온다.
-- `EMOTED`의 `seq`는 지금 번호 그대로다(이모티콘은 판 상태를 바꾸지 않는다).
+- `EMOTED`에는 `seq`가 없다. 이모티콘은 판 상태를 바꾸지 않고 `ACTION`의 순서(`seq`)와 별개이므로, 받는 대로 보여 주고 `lastSeq`나 건너뜀 판단에는 쓰지 않는다.
 
 **오류** `/user/queue/errors` — 요청한 사람의 연결에만. **STOMP `ERROR` 프레임이 아니라서 연결은 닫히지 않는다.**
 

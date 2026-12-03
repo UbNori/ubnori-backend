@@ -43,10 +43,10 @@ public final class GameMessages {
      *
      * @param seq 지금 상태 번호 그대로(이모티콘은 게임 상태를 바꾸지 않아 올리지 않는다)
      */
-    public record EmotedMessage(String type, String gameId, long seq, int seat, Emote emote) {
+    public record EmotedMessage(String type, String gameId, int seat, Emote emote) {
 
-        static EmotedMessage of(String gameId, long seq, int seat, Emote emote) {
-            return new EmotedMessage("EMOTED", gameId, seq, seat, emote);
+        static EmotedMessage of(String gameId, int seat, Emote emote) {
+            return new EmotedMessage("EMOTED", gameId, seat, emote);
         }
     }
 
