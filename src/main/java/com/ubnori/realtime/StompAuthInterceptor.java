@@ -4,6 +4,7 @@ import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.global.exception.ErrorCode;
 import com.ubnori.global.security.AccountAccess;
 import com.ubnori.global.security.AccountAuthenticationConverter;
+import java.security.Principal;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
@@ -40,14 +41,17 @@ class StompAuthInterceptor implements ChannelInterceptor {
     private final JwtDecoder jwtDecoder;
     private final AccountAuthenticationConverter converter;
     private final ConnectTimeoutGuard guard;
+    private final StompDestinationRules rules;
 
     StompAuthInterceptor(
             JwtDecoder jwtDecoder,
             AccountAuthenticationConverter converter,
-            ConnectTimeoutGuard guard) {
+            ConnectTimeoutGuard guard,
+            StompDestinationRules rules) {
         this.jwtDecoder = jwtDecoder;
         this.converter = converter;
         this.guard = guard;
+        this.rules = rules;
     }
 
     @Override
@@ -64,15 +68,31 @@ class StompAuthInterceptor implements ChannelInterceptor {
         switch (command) {
             case CONNECT, STOMP -> authenticate(accessor);
             case DISCONNECT, UNSUBSCRIBE -> {}
-            default -> {
-                if (accessor.getUser() == null) {
-                    throw new StompRejectedException(CommonErrorCode.UNAUTHORIZED);
-                }
-                // 허용 목록은 다음 작업에서 더한다. 그전까지는 인증된 연결도 아무것도 구독·전송할 수 없다.
-                throw new StompRejectedException(CommonErrorCode.FORBIDDEN);
-            }
+            default -> authorize(accessor, command);
         }
         return message;
+    }
+
+    /** 인증된 연결의 SUBSCRIBE·SEND를 허용 목록으로 확인한다. 그 밖의 명령(ACK, 트랜잭션 등)은 쓰지 않으므로 거절한다. */
+    private void authorize(StompHeaderAccessor accessor, StompCommand command) {
+        Principal user = accessor.getUser();
+        if (user == null) {
+            throw new StompRejectedException(CommonErrorCode.UNAUTHORIZED);
+        }
+        switch (command) {
+            case SUBSCRIBE -> rules.checkSubscribe(accessor.getDestination(), userId(user));
+            case SEND -> rules.checkSend(accessor.getDestination());
+            default -> throw new StompRejectedException(CommonErrorCode.FORBIDDEN);
+        }
+    }
+
+    /** 연결의 사용자 이름은 토큰의 회원 번호다. 숫자가 아니면 우리가 만든 사용자가 아니므로 거절한다. */
+    private static long userId(Principal user) {
+        try {
+            return Long.parseLong(user.getName());
+        } catch (NumberFormatException e) {
+            throw new StompRejectedException(CommonErrorCode.FORBIDDEN);
+        }
     }
 
     private void authenticate(StompHeaderAccessor accessor) {

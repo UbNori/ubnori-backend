@@ -232,13 +232,14 @@ class StompConnectIntegrationTest {
     }
 
     @Test
-    void 연결된_뒤의_구독과_전송은_허용_목록이_생기기_전까지_모두_거절된다() throws Exception {
+    void 허용_목록에_없는_구독과_전송은_연결된_뒤에도_FORBIDDEN으로_거절된다() throws Exception {
         Member member = member(Role.USER, AccountStatus.ACTIVE);
 
+        // 주소별 허용 규칙은 StompDestinationIntegrationTest가 자세히 확인한다.
         for (String frame :
                 new String[] {
-                    RawStompClient.subscribe("/topic/games/x"),
-                    RawStompClient.send("/app/anything", "hi")
+                    RawStompClient.subscribe("/topic/anything"),
+                    RawStompClient.send("/topic/anything", "hi")
                 }) {
             try (RawStompClient client = open()) {
                 client.sendRaw(RawStompClient.connect(member.accessToken()));
