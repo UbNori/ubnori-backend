@@ -360,9 +360,64 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - **실제 참여 학교는 출시 전에 일반 마이그레이션(`db/migration/V{다음 번호}__...sql`)으로 등록한다.** 학교 목록 같은 기준 데이터는 모든 환경에 같이 들어가야 하기 때문이다.
 - 테스트는 이 샘플 없이 일반 마이그레이션만 적용한 DB로 돈다.
 
+## 실시간 연결 (STOMP WebSocket)
+
+게임 화면이 서버와 실시간으로 주고받는 통로다. 코드는 `com.ubnori.realtime`, 설계는 `docs/superpowers/specs/2026-12-02-stomp-websocket-design.md`.
+
+### 접속과 인증
+
+- 주소는 `ws(s)://<서버>/ws`. **순정 웹소켓만** 쓴다(SockJS 없음). 허용 출처는 CORS와 같은 `CORS_ALLOWED_ORIGINS`이고, 목록에 없는 다른 출처(서버 자신과 같은 출처는 스프링 규칙상 항상 허용)의 접속은 403이다.
+- 브라우저는 웹소켓을 시작할 때 헤더(토큰)를 보낼 수 없어서, **`/ws` 접속(GET)만 로그인 없이 통과**하고 진짜 확인은 STOMP `CONNECT` 프레임에서 한다. 토큰을 주소(`?token=`)에 붙이면 접속 기록에 남으므로 쓰지 않는다.
+- `CONNECT`에 `Authorization: Bearer <Access 토큰>` 헤더를 실어 보낸다. 서버는 HTTP API와 같은 방식으로 확인한다(서명·만료·발급자, 역할·상태는 DB). **ACTIVE 회원만** 들어온다. 일반 회원·관리자 모두 된다(관리자의 2단계 인증은 필요 없다).
+- 성공하면 `CONNECTED`가 오고, `user-name` 헤더가 이 연결의 사용자(= 회원 번호)다. `heart-beat`는 `10000,10000`(10초).
+- **`CONNECTED`를 받은 뒤에** 구독·전송한다. 그 전에 보낸 프레임은 거절된다.
+- 연결할 때마다 **새 Access 토큰**을 쓴다(토큰은 30분). 이미 연결된 뒤 토큰이 만료돼도 연결은 끊지 않는다(끊김·재접속은 #27).
+- 같은 계정이 탭 두 개로 연결해도 된다. 개인 메시지는 그 회원의 모든 연결에 간다.
+
+### 실패: ERROR 프레임
+
+실패하면 `ERROR` 프레임이 오고 **연결이 닫힌다**(스프링은 ERROR 프레임을 보내면 연결을 닫는다. 구독·전송이 거절돼도 마찬가지다). `message` 헤더가 에러 코드이고, 본문은 HTTP와 같은 공통 응답 형식(JSON)이다.
+
+| 코드 | 언제 |
+| --- | --- |
+| `UNAUTHORIZED` | 토큰이 없거나 틀렸거나 만료. `CONNECT` 없이 보낸 프레임 |
+| `ACCOUNT_SUSPENDED` | 정지된 계정 |
+| `VERIFICATION_REQUIRED` | 학적 인증을 마치지 않은 회원 |
+| `FORBIDDEN` | 허용 목록에 없는 구독·전송, 이미 인증된 연결의 두 번째 `CONNECT` |
+| `GAME_NOT_FOUND`, `NOT_GAME_PLAYER` | 없는 판, 그 판의 참가자가 아닌 회원이 구독 |
+| `INVALID_INPUT`, `INTERNAL_ERROR` | 읽을 수 없는 프레임, 서버 오류(원인 문구는 알리지 않는다) |
+
+### 주소 규칙 (목록에 없으면 모두 거절)
+
+| 동작 | 주소 | 허용 |
+| --- | --- | --- |
+| SUBSCRIBE | `/user/queue/<이름>` | 인증된 연결(서버가 `convertAndSendToUser`로 그 회원에게만 보낸다) |
+| SUBSCRIBE | `/topic/games/<게임 번호>` | 그 판의 두 참가자만 |
+| SEND | `/app/...` | 인증된 연결(처리기는 #26이 더한다) |
+
+주소는 정확히 해석한다: 영문·숫자·`/`·`_`·`-`만, 대소문자 구분, `//`·`..`·`*`·끝 슬래시 거절. 클라이언트가 `/topic`·`/queue`·`/user/<다른 회원>/...`으로 **직접 보내는 것도 거절**한다(기본 중계기는 받은 대로 구독자에게 뿌리기 때문이다).
+
+### 설정 (`ubnori.websocket.*`)
+
+| 이름 | 기본 | 뜻 |
+| --- | --- | --- |
+| `connect-timeout` | 10s | 연결을 연 뒤 `CONNECT` 인증을 마쳐야 하는 시간. 넘기면 서버가 끊는다 |
+| `message-size-limit` | 64KB | 클라이언트 메시지 하나의 크기 한도(넘기면 연결이 닫힌다) |
+| `heartbeat` | 10s | 하트비트 간격 |
+
+잘못된 값(1초 미만·5분 초과, 1KB 미만·1MB 초과)이면 서버가 뜨지 않는다.
+
+### 알아 둘 점
+
+- **연결 제한 시간은 직접 구현했다.** 스프링의 기본 점검(`timeToFirstMessage`)은 타이머가 아니라 새 연결이 들어올 때만 돌아서, 혼자 열려 있는 연결을 끊지 못한다(`ConnectTimeoutGuard`).
+- 하트비트용 스케줄러는 스프링 빈으로 두지 않는다. `TaskScheduler` 빈이 하나라도 있으면 부트가 기본 스케줄러를 만들지 않아 `@Scheduled` 작업(증명서 파기 등)이 그쪽으로 옮겨 가기 때문이다.
+- 스프링은 `org.springframework.web.socket.messaging`을 TRACE로 올리면 `CONNECT`의 헤더(토큰)를 평문으로 로그에 남긴다. **운영에서 이 패키지를 TRACE로 올리지 않는다.** 우리 코드는 토큰을 로그·예외 메시지·ERROR 프레임에 넣지 않는다.
+- 중계는 서버 한 대 안의 기본 중계기다. 서버가 여러 대일 때의 중계는 #37.
+- 연결 도중 계정이 정지돼도 연결을 끊지 않는다(#33).
+
 ## 패키지 구조
 
-도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `match`, `ranking`, `admin`, 공통은 `global`.
+도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `realtime`(웹소켓 연결·인증), `match`, `ranking`, `admin`, 공통은 `global`.
 
 ### 윷 규칙 엔진 (`game.engine`)
 
