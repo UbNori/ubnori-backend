@@ -412,6 +412,8 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - **연결 제한 시간은 직접 구현했다.** 스프링의 기본 점검(`timeToFirstMessage`)은 타이머가 아니라 새 연결이 들어올 때만 돌아서, 혼자 열려 있는 연결을 끊지 못한다(`ConnectTimeoutGuard`).
 - 웹소켓 중계기가 자기 `TaskScheduler` 빈(`messageBrokerTaskScheduler`, 하트비트용)을 만들면 부트의 기본 스케줄러가 물러나고 `@Scheduled` 작업(증명서 파기 등)이 중계기 스레드(`MessageBroker-`)로 옮겨 간다. 그래서 `SchedulingConfig`가 `taskScheduler` 빈을 따로 둔다(부트의 빌더로 만들어 `spring.task.scheduling.*` 설정을 따른다). `ScheduledThreadTest`가 `@Scheduled` 작업이 `scheduling-` 스레드에서 도는지 지킨다.
 - 스프링은 `org.springframework.web.socket.messaging`을 TRACE로 올리면 `CONNECT`의 헤더(토큰)를 평문으로 로그에 남긴다. **운영에서 이 패키지를 TRACE로 올리지 않는다.** 우리 코드는 토큰을 로그·예외 메시지·ERROR 프레임에 넣지 않는다.
+- **#26 이후 처리기를 만들 때 주의**: 연결의 사용자(Principal)가 가진 권한은 **CONNECT 시점의 값**이고, `/app/**` 전송은 인증만 되면 통과한다. 처리기는 이 값만 믿지 말고 매번 `GameSessionService`처럼 판 참가자(`seatOf`)와 계정 상태를 다시 확인한다. 이벤트·CONNECT 메시지 전체를 로그로 찍지 않는다(인증이 끝난 뒤에도 메시지 헤더와 사용자 정보에 토큰 원문이 실려 다닌다).
+- `message-size-limit`은 실제 한도가 아니다: 톰캣의 텍스트 메시지 버퍼가 약 16.6K자라, 그보다 큰 메시지는 설정값과 상관없이 ERROR 없이 연결이 끊긴다. 게임 이벤트는 작아서 영향이 없다.
 - 중계는 서버 한 대 안의 기본 중계기다. 서버가 여러 대일 때의 중계는 #37.
 - 연결 도중 계정이 정지돼도 연결을 끊지 않는다(#33).
 
