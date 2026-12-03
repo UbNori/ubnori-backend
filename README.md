@@ -410,7 +410,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 ### 알아 둘 점
 
 - **연결 제한 시간은 직접 구현했다.** 스프링의 기본 점검(`timeToFirstMessage`)은 타이머가 아니라 새 연결이 들어올 때만 돌아서, 혼자 열려 있는 연결을 끊지 못한다(`ConnectTimeoutGuard`).
-- 하트비트용 스케줄러는 스프링 빈으로 두지 않는다. `TaskScheduler` 빈이 하나라도 있으면 부트가 기본 스케줄러를 만들지 않아 `@Scheduled` 작업(증명서 파기 등)이 그쪽으로 옮겨 가기 때문이다.
+- 웹소켓 중계기가 자기 `TaskScheduler` 빈(`messageBrokerTaskScheduler`, 하트비트용)을 만들면 부트의 기본 스케줄러가 물러나고 `@Scheduled` 작업(증명서 파기 등)이 중계기 스레드(`MessageBroker-`)로 옮겨 간다. 그래서 `SchedulingConfig`가 `taskScheduler` 빈을 따로 둔다(부트의 빌더로 만들어 `spring.task.scheduling.*` 설정을 따른다). `ScheduledThreadTest`가 `@Scheduled` 작업이 `scheduling-` 스레드에서 도는지 지킨다.
 - 스프링은 `org.springframework.web.socket.messaging`을 TRACE로 올리면 `CONNECT`의 헤더(토큰)를 평문으로 로그에 남긴다. **운영에서 이 패키지를 TRACE로 올리지 않는다.** 우리 코드는 토큰을 로그·예외 메시지·ERROR 프레임에 넣지 않는다.
 - 중계는 서버 한 대 안의 기본 중계기다. 서버가 여러 대일 때의 중계는 #37.
 - 연결 도중 계정이 정지돼도 연결을 끊지 않는다(#33).

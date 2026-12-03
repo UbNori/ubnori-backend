@@ -1,12 +1,13 @@
 package com.ubnori.realtime;
 
 import com.ubnori.global.config.CorsProperties;
-import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -33,31 +34,25 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final ConnectTimeoutGuard connectTimeoutGuard;
 
     /**
-     * 중계기의 하트비트용 스케줄러. 스프링 빈으로 두지 않는다: {@code TaskScheduler} 빈이 하나라도 있으면 부트가 기본 스케줄러를 만들지 않아
-     * {@code @Scheduled} 작업(증명서 파기 등)이 이 스케줄러로 옮겨 가기 때문이다.
+     * 중계기가 스스로 만드는 {@code TaskScheduler} 빈(하트비트용). 설정 클래스가 중계기 설정에서 다시 쓰이므로 지연해서 받는다(순환 방지). 이 빈
+     * 때문에 {@code @Scheduled} 작업이 이쪽으로 옮겨 가지 않게 {@link com.ubnori.global.config.SchedulingConfig}가
+     * 따로 둔다.
      */
-    private final ThreadPoolTaskScheduler heartbeatScheduler = new ThreadPoolTaskScheduler();
+    private final TaskScheduler brokerScheduler;
 
     WebSocketConfig(
             WebSocketProperties properties,
             CorsProperties cors,
             StompAuthInterceptor authInterceptor,
             StompErrorHandler errorHandler,
-            ConnectTimeoutGuard connectTimeoutGuard) {
+            ConnectTimeoutGuard connectTimeoutGuard,
+            @Lazy @Qualifier("messageBrokerTaskScheduler") TaskScheduler brokerScheduler) {
         this.properties = properties;
         this.cors = cors;
         this.authInterceptor = authInterceptor;
         this.errorHandler = errorHandler;
         this.connectTimeoutGuard = connectTimeoutGuard;
-        heartbeatScheduler.setPoolSize(1);
-        heartbeatScheduler.setThreadNamePrefix("ws-heartbeat-");
-        heartbeatScheduler.setDaemon(true);
-        heartbeatScheduler.initialize();
-    }
-
-    @PreDestroy
-    void shutdown() {
-        heartbeatScheduler.shutdown();
+        this.brokerScheduler = brokerScheduler;
     }
 
     @Override
@@ -75,7 +70,7 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         long heartbeat = properties.heartbeat().toMillis();
         registry.enableSimpleBroker("/topic", "/queue")
                 .setHeartbeatValue(new long[] {heartbeat, heartbeat})
-                .setTaskScheduler(heartbeatScheduler);
+                .setTaskScheduler(brokerScheduler);
     }
 
     @Override
