@@ -193,4 +193,47 @@ class AccountAccessTest {
 
         assertDenied(check(AccountAccess.active(), noStatus), AuthErrorCode.VERIFICATION_REQUIRED);
     }
+
+    // 웹소켓 연결이 HTTP와 같은 ACTIVE 판정을 쓰도록 판정만 따로 뽑은 함수다.
+    @Test
+    void activeDenial은_ACTIVE_회원이면_일반이든_관리자든_비어_있다() {
+        assertThat(AccountAccess.activeDenial(member(Role.USER, AccountStatus.ACTIVE))).isEmpty();
+        assertThat(AccountAccess.activeDenial(member(Role.ADMIN, AccountStatus.ACTIVE))).isEmpty();
+    }
+
+    @Test
+    void activeDenial은_인증을_마치지_않은_회원에게_VERIFICATION_REQUIRED를_준다() {
+        for (AccountStatus status :
+                List.of(
+                        AccountStatus.PENDING_VERIFICATION,
+                        AccountStatus.UNDER_REVIEW,
+                        AccountStatus.REJECTED)) {
+            assertThat(AccountAccess.activeDenial(member(Role.USER, status)))
+                    .contains(AuthErrorCode.VERIFICATION_REQUIRED);
+        }
+    }
+
+    @Test
+    void activeDenial은_정지된_계정에게_ACCOUNT_SUSPENDED를_준다() {
+        assertThat(AccountAccess.activeDenial(member(Role.USER, AccountStatus.SUSPENDED)))
+                .contains(AuthErrorCode.ACCOUNT_SUSPENDED);
+        // 정지가 어떤 다른 권한보다 먼저다.
+        assertThat(
+                        AccountAccess.activeDenial(
+                                member(
+                                        Role.USER,
+                                        AccountStatus.ACTIVE,
+                                        AccountAuthorities.status(AccountStatus.SUSPENDED))))
+                .contains(AuthErrorCode.ACCOUNT_SUSPENDED);
+    }
+
+    @Test
+    void activeDenial은_로그인하지_않았으면_UNAUTHORIZED를_준다() {
+        var anonymous =
+                new AnonymousAuthenticationToken(
+                        "key", "anonymous", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS")));
+
+        assertThat(AccountAccess.activeDenial(null)).contains(CommonErrorCode.UNAUTHORIZED);
+        assertThat(AccountAccess.activeDenial(anonymous)).contains(CommonErrorCode.UNAUTHORIZED);
+    }
 }
