@@ -65,6 +65,10 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+	// 스프링 테스트 컨텍스트는 기본 32개까지 캐시되고, 컨텍스트마다 MySQL·Redis·S3Mock 컨테이너가 하나씩 딸려 있다.
+	// 테스트가 늘면 컨테이너가 쌓여 메모리가 바닥나고(MySQL 강제 종료, 연결 지연, 컨테이너 시작 시간 초과) 엉뚱한 테스트가 실패한다.
+	// 캐시 상한을 두면 오래 안 쓴 컨텍스트가 닫히면서 컨테이너도 함께 내려간다.
+	systemProperty 'spring.test.context.cache.maxSize', '3'
 	finalizedBy 'jacocoTestReport'
 }
 
