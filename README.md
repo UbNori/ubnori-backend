@@ -393,9 +393,65 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 | --- | --- | --- |
 | SUBSCRIBE | `/user/queue/<이름>` | 인증된 연결(서버가 `convertAndSendToUser`로 그 회원에게만 보낸다) |
 | SUBSCRIBE | `/topic/games/<게임 번호>` | 그 판의 두 참가자만 |
-| SEND | `/app/...` | 인증된 연결(처리기는 #26이 더한다) |
+| SEND | `/app/games/<게임 번호>/throw`, `/move`, `/emote` | 인증된 연결(참가자인지는 처리기가 확인한다) |
 
 주소는 정확히 해석한다: 영문·숫자·`/`·`_`·`-`만, 대소문자 구분, `//`·`..`·`*`·끝 슬래시 거절. 클라이언트가 `/topic`·`/queue`·`/user/<다른 회원>/...`으로 **직접 보내는 것도 거절**한다(기본 중계기는 받은 대로 구독자에게 뿌리기 때문이다).
+
+### 대전 이벤트 (던지기·이동·이모티콘)
+
+설계는 `docs/superpowers/specs/2026-12-03-game-events-design.md`, 코드는 `GameEventController`·`GameMessages`. 서버만 결과를 정한다(던지기 결과도 서버가 뽑는다). 클라이언트는 요청만 보내고, **결과는 방송으로만** 받는다(요청한 사람도 같다).
+
+| 보내는 곳 | 본문(JSON, 모든 필드 필수) | 뜻 |
+| --- | --- | --- |
+| `/app/games/{id}/throw` | `{"seq": 6}` | 윷을 던진다. `seq`는 내가 마지막으로 본 상태 번호 |
+| `/app/games/{id}/move` | `{"seq": 7, "result": "GAE", "pieceId": 2}` | 쌓인 결과(`DO, GAE, GEOL, YUT, MO, BACK_DO`) 하나를 말(0~3)에 쓴다 |
+| `/app/games/{id}/emote` | `{"emote": "GG"}` | 이모티콘을 보낸다 |
+
+**방송** `/topic/games/{id}` — 그 판의 두 참가자에게. 같은 주소로 두 종류가 오고 `type`으로 가른다.
+
+```json
+{"type":"ACTION","gameId":"…","seq":7,"events":[
+  {"type":"MOVED","seat":0,"step":{"pieceIds":[0],"result":"DO","from":0,"path":[1],"to":1,
+   "finished":false,"returnedToWaiting":false,"stackedWith":[]},
+   "turn":{"pending":[],"throwsLeft":0,"bonusThrows":0}},
+  {"type":"TURN_CHANGED","seat":1}]}
+{"type":"EMOTED","gameId":"…","seq":7,"seat":1,"emote":"GG"}
+```
+
+- `ACTION` 하나가 던지기·이동 **한 번**이다. `seq`는 이 행동을 반영한 **뒤**의 상태 번호이고 행동마다 1씩 는다. `events`는 일어난 순서대로다: 이동 → 잡기 → 학년 진급 → 게임 끝 또는 차례 넘김. 종류는 `THROWN`, `MOVED`, `CAPTURED`, `GRADE_UP`, `TURN_CHANGED`, `GAME_OVER`(필드는 `GameMessages`와 `GameMessagesTest`가 글자 그대로 고정한다). 값이 없는 필드(예: 날기의 `to`)도 빼지 않고 `null`로 온다.
+- `EMOTED`의 `seq`는 지금 번호 그대로다(이모티콘은 판 상태를 바꾸지 않는다).
+
+**오류** `/user/queue/errors` — 요청한 사람의 연결에만. **STOMP `ERROR` 프레임이 아니라서 연결은 닫히지 않는다.**
+
+```json
+{"type":"ERROR","gameId":"…","action":"MOVE","error":{"code":"NOT_YOUR_TURN","message":"내 차례가 아닙니다."}}
+```
+
+| 코드 | 언제 |
+| --- | --- |
+| `INVALID_INPUT` | 본문이 틀림(필드 없음, 형식 오류, 모르는 결과·이모티콘, 숫자 범위 초과, 깨진 JSON) |
+| `UNAUTHORIZED`, `ACCOUNT_SUSPENDED`, `VERIFICATION_REQUIRED` | 계정이 이 요청을 못 함. **요청마다 DB에서 다시 확인**하므로 연결한 뒤 정지돼도 막힌다 |
+| `GAME_NOT_FOUND`, `NOT_GAME_PLAYER` | 없는 판, 참가자 아님 |
+| `GAME_STATE_STALE`, `GAME_BUSY` | 오래된 `seq`(두 번 누름·늦게 도착한 요청), 같은 판의 다른 요청 처리 중 |
+| `GAME_OVER`, `NOT_YOUR_TURN`, `NOT_THROW_PHASE`, `NOT_MOVE_PHASE`, `RESULT_NOT_PENDING`, `PIECE_CANNOT_MOVE` | 규칙 위반 |
+| `EMOTE_COOLDOWN` | 이모티콘 쿨다운 안에 또 보냄 |
+| `INTERNAL_ERROR` | 모르는 서버 오류(원인은 알리지 않는다) |
+
+**이모티콘**은 서버가 정한 목록의 코드만 받는다: `GOOD_LUCK`(행운을 빌어요), `NICE`(멋져요), `WOW`(대단해요), `OOPS`(아차), `THANKS`(고마워요), `SORRY`(미안해요), `CHEER`(응원해요), `GG`(수고했어요). 그림·글자는 프런트가 정한다. 같은 판의 같은 회원은 쿨다운(`ubnori.game.emote.cooldown`, 기본 2초) 안에 다시 보낼 수 없다(Redis `game:{id}:emote:{회원}`).
+
+**클라이언트가 지킬 약속**
+
+- 결과는 방송으로만 받는다. 요청을 보낸 뒤 방송이 올 때까지 화면을 확정하지 않는다.
+- 방송은 **`seq` 순서대로** 적용한다. 번호가 건너뛰면 멈추고 최신 상태를 다시 받는다(상태를 내려주는 길은 #27).
+- 요청에는 마지막으로 본 `seq`를 싣는다. 오류가 와도 연결은 유지된다.
+- `/user/queue/errors`도 구독해 둔다.
+
+**알아 둘 점**
+
+- 상태는 저장됐는데 방송을 보내지 못한 드문 경우, 요청한 사람에게는 오류를 보내지 않고 서버 로그에 경고만 남긴다(오류로 알리면 이미 반영된 행동을 다시 하게 된다). 클라이언트는 다음 요청의 `GAME_STATE_STALE`이나 건너뛴 번호로 알아챈다. 놓친 이벤트를 다시 받는 일은 #27이다.
+- 방송은 잠금을 푼 뒤에 보낸다. 다음 요청은 직전 방송의 `seq`를 들고 와야 해서 순서는 자연히 지켜지고, 서버가 스스로 행동하는 #27(자동 진행)에서 순서가 문제가 되면 그때 다시 본다.
+- 게임이 끝났을 때의 후속 처리(#30 결과 저장, #31 점수)는 이 이슈에 없다. `GameEventController`가 방송하는 자리(`GAME_OVER`가 든 `Applied`를 받은 직후)가 연결점이다.
+- 요청 본문은 로그에 남기지 않는다. 모르는 예외는 예외 종류만 남는다.
 
 ### 설정 (`ubnori.websocket.*`)
 
@@ -412,7 +468,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - **연결 제한 시간은 직접 구현했다.** 스프링의 기본 점검(`timeToFirstMessage`)은 타이머가 아니라 새 연결이 들어올 때만 돌아서, 혼자 열려 있는 연결을 끊지 못한다(`ConnectTimeoutGuard`).
 - 웹소켓 중계기가 자기 `TaskScheduler` 빈(`messageBrokerTaskScheduler`, 하트비트용)을 만들면 부트의 기본 스케줄러가 물러나고 `@Scheduled` 작업(증명서 파기 등)이 중계기 스레드(`MessageBroker-`)로 옮겨 간다. 그래서 `SchedulingConfig`가 `taskScheduler` 빈을 따로 둔다(부트의 빌더로 만들어 `spring.task.scheduling.*` 설정을 따른다). `ScheduledThreadTest`가 `@Scheduled` 작업이 `scheduling-` 스레드에서 도는지 지킨다.
 - 스프링은 `org.springframework.web.socket.messaging`을 TRACE로 올리면 `CONNECT`의 헤더(토큰)를 평문으로 로그에 남긴다. **운영에서 이 패키지를 TRACE로 올리지 않는다.** 우리 코드는 토큰을 로그·예외 메시지·ERROR 프레임에 넣지 않는다.
-- **#26 이후 처리기를 만들 때 주의**: 연결의 사용자(Principal)가 가진 권한은 **CONNECT 시점의 값**이고, `/app/**` 전송은 인증만 되면 통과한다. 처리기는 이 값만 믿지 말고 매번 `GameSessionService`처럼 판 참가자(`seatOf`)와 계정 상태를 다시 확인한다. 이벤트·CONNECT 메시지 전체를 로그로 찍지 않는다(인증이 끝난 뒤에도 메시지 헤더와 사용자 정보에 토큰 원문이 실려 다닌다).
+- **처리기를 만들 때 주의**: 연결의 사용자(Principal)가 가진 권한은 **CONNECT 시점의 값**이고, 허용된 `/app/**` 전송은 인증만 되면 통과한다. 그래서 `GameEventController`는 요청마다 계정 상태를 DB에서 다시 읽고(`PlayerAccountCheck`) 판 참가자도 `GameSessionService`로 다시 확인한다. 새 처리기도 이 값만 믿지 말고 같게 한다. 이벤트·CONNECT 메시지 전체를 로그로 찍지 않는다(인증이 끝난 뒤에도 메시지 헤더와 사용자 정보에 토큰 원문이 실려 다닌다).
 - `message-size-limit`은 실제 한도가 아니다: 톰캣의 텍스트 메시지 버퍼가 약 16.6K자라, 그보다 큰 메시지는 설정값과 상관없이 ERROR 없이 연결이 끊긴다. 게임 이벤트는 작아서 영향이 없다.
 - 중계는 서버 한 대 안의 기본 중계기다. 서버가 여러 대일 때의 중계는 #37.
 - 연결 도중 계정이 정지돼도 연결을 끊지 않는다(#33).

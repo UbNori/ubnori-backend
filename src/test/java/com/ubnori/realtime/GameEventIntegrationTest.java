@@ -356,6 +356,28 @@ class GameEventIntegrationTest {
     }
 
     @Test
+    void 던지기도_오래된_상태_번호면_다시_던질_수_있는_차례라도_거절되고_아무것도_바뀌지_않는다() throws Exception {
+        GameSession game = newGame(a, b);
+        Room room = room(game, a, b);
+
+        // 윷이 나오면 같은 사람이 이어서 던질 수 있다.
+        thrower.script(YutResult.YUT);
+        room.send(0, "throw", "{\"seq\":0}");
+        room.json(0);
+        room.json(1);
+
+        // 번호 0은 이미 지난 상태다. 던질 수 있는 차례여도 거절되어야 한다.
+        thrower.script(YutResult.GAE);
+        room.send(0, "throw", "{\"seq\":0}");
+        room.assertErrorOnlyTo(0, "THROW", "GAME_STATE_STALE", 1);
+        assertThat(games.get(game.gameId(), a.id()).seq()).isEqualTo(1);
+
+        // 올바른 번호로는 같은 던지기가 된다.
+        room.send(0, "throw", "{\"seq\":1}");
+        assertThat(room.json(0).get("seq").longValue()).isEqualTo(2);
+    }
+
+    @Test
     void 규칙에_어긋난_요청은_사유_코드로_본인에게만_거절된다() throws Exception {
         GameSession game = newGame(a, b);
         Room room = room(game, a, b);
@@ -567,7 +589,9 @@ class GameEventIntegrationTest {
 
         room.send(2, "emote", "{\"emote\":\"GG\"}");
 
-        room.assertErrorOnlyTo(2, "EMOTE", "NOT_GAME_PLAYER", 0, 1);
+        // 쿨다운은 짧아서(테스트 설정 700ms) 조용함을 기다리는 사이 키가 사라진다. 오류를 받자마자 확인한다.
+        room.assertErrorOnlyTo(2, "EMOTE", "NOT_GAME_PLAYER");
         assertThat(redis.hasKey(EmoteCooldown.key(game.gameId(), c.id()))).isFalse();
+        room.assertQuiet(0, 1);
     }
 }
