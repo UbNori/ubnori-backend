@@ -14,6 +14,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.AbstractOAuth2TokenAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.stereotype.Component;
 
 /**
  * 검증을 통과한 Access 토큰으로 로그인 정보를 만든다. 역할과 계정 상태는 토큰이 아니라 **요청마다 DB에서 읽는다.** 토큰은 최대 30분간 유효해서, 토큰의 값을
@@ -21,6 +22,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
  *
  * <p>요청당 기본키 조회 한 번이 든다. 부하가 문제가 되면 이 자리에 짧은 캐시를 둔다.
  */
+@Component
 public class AccountAuthenticationConverter
         implements Converter<Jwt, AbstractOAuth2TokenAuthenticationToken<Jwt>> {
 

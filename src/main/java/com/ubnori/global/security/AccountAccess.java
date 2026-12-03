@@ -3,6 +3,8 @@ package com.ubnori.global.security;
 import com.ubnori.auth.AuthErrorCode;
 import com.ubnori.auth.mfa.MfaErrorCode;
 import com.ubnori.global.exception.CommonErrorCode;
+import com.ubnori.global.exception.ErrorCode;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -58,14 +60,39 @@ public final class AccountAccess implements AuthorizationManager<RequestAuthoriz
         return new AccountAccess(Level.ADMIN_SETUP);
     }
 
+    /**
+     * ACTIVE 회원만 쓸 수 있는 기능({@link #active()})이 이 로그인 정보를 거부하는 이유. 비어 있으면 통과다. HTTP 규칙과 웹소켓 연결이 같은
+     * 판정을 쓰도록 따로 뽑았다: 로그인하지 않았으면 UNAUTHORIZED, 정지된 계정은 ACCOUNT_SUSPENDED(다른 어떤 권한보다 먼저), 학적 인증을 마치지
+     * 않았으면 VERIFICATION_REQUIRED.
+     */
+    public static Optional<ErrorCode> activeDenial(Authentication auth) {
+        if (isNotLoggedIn(auth)) {
+            return Optional.of(CommonErrorCode.UNAUTHORIZED);
+        }
+        return activeDenial(AuthorityUtils.authorityListToSet(auth.getAuthorities()));
+    }
+
+    private static Optional<ErrorCode> activeDenial(Set<String> authorities) {
+        if (authorities.contains(AccountAuthorities.SUSPENDED)) {
+            return Optional.of(AuthErrorCode.ACCOUNT_SUSPENDED);
+        }
+        return authorities.contains(AccountAuthorities.ACTIVE)
+                ? Optional.empty()
+                : Optional.of(AuthErrorCode.VERIFICATION_REQUIRED);
+    }
+
+    private static boolean isNotLoggedIn(Authentication auth) {
+        return auth == null
+                || auth instanceof AnonymousAuthenticationToken
+                || !auth.isAuthenticated();
+    }
+
     @Override
     public AuthorizationResult authorize(
             Supplier<? extends Authentication> authentication,
             RequestAuthorizationContext context) {
         Authentication auth = authentication.get();
-        if (auth == null
-                || auth instanceof AnonymousAuthenticationToken
-                || !auth.isAuthenticated()) {
+        if (isNotLoggedIn(auth)) {
             return new AuthorizationDecision(false);
         }
         Set<String> authorities = AuthorityUtils.authorityListToSet(auth.getAuthorities());
@@ -76,9 +103,9 @@ public final class AccountAccess implements AuthorizationManager<RequestAuthoriz
         return switch (level) {
             case SIGNED_IN -> new AuthorizationDecision(true);
             case ACTIVE ->
-                    active
-                            ? new AuthorizationDecision(true)
-                            : new DeniedDecision(AuthErrorCode.VERIFICATION_REQUIRED);
+                    activeDenial(authorities)
+                            .<AuthorizationResult>map(DeniedDecision::new)
+                            .orElseGet(() -> new AuthorizationDecision(true));
             case ADMIN_SETUP ->
                     active && authorities.contains(AccountAuthorities.ADMIN)
                             ? new AuthorizationDecision(true)
