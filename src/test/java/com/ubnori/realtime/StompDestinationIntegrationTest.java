@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -204,11 +205,25 @@ class StompDestinationIntegrationTest {
                 "/user/queue/errors",
                 "/app",
                 "/app/",
+                "/app/anything",
                 "/APP/x",
                 "/app//x",
                 "/app/../x",
                 "/app/x y",
                 "/application/x",
+                // 대전 요청은 /app/games/{소문자 UUID}/(throw|move|emote) 세 모양만 열려 있다.
+                "/app/games/{id}",
+                "/app/games/{id}/",
+                "/app/games/{id}/other",
+                "/app/games/{id}/throw/",
+                "/app/games/{id}/throw/x",
+                "/app/games/{id}/THROW",
+                "/app/games/{ID}/throw",
+                "/app/games/not-a-uuid/throw",
+                "/app/games//throw",
+                "/app/games/../throw",
+                "/app/games/*/throw",
+                "/app/games/{id}/throw?x=1",
                 "/ws");
     }
 
@@ -218,7 +233,9 @@ class StompDestinationIntegrationTest {
         GameSession game = game(a, b);
         String topic = "/topic/games/" + game.gameId();
         String destination =
-                template.replace("{id}", game.gameId()).replace("{b}", String.valueOf(b.id()));
+                template.replace("{id}", game.gameId())
+                        .replace("{ID}", game.gameId().toUpperCase())
+                        .replace("{b}", String.valueOf(b.id()));
 
         try (RawStompClient listener = connected(a);
                 RawStompClient sender = connected(b)) {
@@ -235,13 +252,15 @@ class StompDestinationIntegrationTest {
         }
     }
 
-    @Test
-    void 앱_주소로의_전송은_인증된_연결에서_거절되지_않는다() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"throw", "move", "emote"})
+    void 대전_요청_주소로의_전송은_인증된_연결에서_ERROR_없이_통과한다(String action) throws Exception {
+        GameSession game = game(a, b);
 
         try (RawStompClient client = connected(a)) {
-            client.sendRaw(RawStompClient.send("/app/anything", "hi"));
+            // 본문이 틀려서 처리기가 거절하지만, 그것은 개인 오류 길로 가는 일이고 ERROR 프레임도 연결 종료도 없다.
+            client.sendRaw(RawStompClient.send("/app/games/" + game.gameId() + "/" + action, "{}"));
 
-            // 아직 처리기가 없어 아무 일도 일어나지 않을 뿐, ERROR도 없고 연결도 유지된다.
             assertThat(client.nextWithin(QUIET)).isNull();
             assertThat(client.isOpen()).isTrue();
         }
