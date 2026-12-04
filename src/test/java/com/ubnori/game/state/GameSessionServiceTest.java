@@ -53,6 +53,7 @@ class GameSessionServiceTest {
     @Autowired GameStateProperties properties;
     @Autowired GameTurnProperties turnProperties;
     @Autowired GamePresenceProperties presenceProperties;
+    @Autowired DeadlineIndex index;
     @Autowired StringRedisTemplate redis;
 
     @Test
@@ -449,7 +450,16 @@ class GameSessionServiceTest {
     }
 
     private GameSessionService newService(GameStateStore s, GameLock l, Thrower t, Clock clock) {
-        return new GameSessionService(s, l, t, clock, turnProperties, presenceProperties);
+        return new GameSessionService(
+                s,
+                l,
+                t,
+                clock,
+                turnProperties,
+                presenceProperties,
+                new GamePresence(redis, s, properties, presenceProperties, clock),
+                index,
+                event -> {});
     }
 
     private GameSessionService serviceThrowing(YutResult... results) {

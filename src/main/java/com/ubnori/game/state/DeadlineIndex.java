@@ -2,6 +2,7 @@ package com.ubnori.game.state;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,14 @@ class DeadlineIndex {
 
     void remove(String member) {
         redis.opsForZSet().remove(KEY, member);
+    }
+
+    /** 항목의 마감. 없으면 비어 있다. */
+    Optional<Instant> dueOf(String member) {
+        Double score = redis.opsForZSet().score(KEY, member);
+        return score == null
+                ? Optional.empty()
+                : Optional.of(Instant.ofEpochMilli(score.longValue()));
     }
 
     /** 마감이 {@code now} 이하인 항목을 마감이 이른 순서로 최대 {@code limit}개. */
