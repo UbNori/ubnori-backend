@@ -5,6 +5,10 @@ import com.ubnori.game.engine.GameEvent;
 import com.ubnori.game.engine.Thrower;
 import com.ubnori.game.engine.YutResult;
 import com.ubnori.global.exception.BusinessException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.UUID;
@@ -36,11 +40,23 @@ public class GameSessionService {
     private final GameStateStore store;
     private final GameLock lock;
     private final Thrower thrower;
+    private final Clock clock;
+    private final GameTurnProperties turnProperties;
+    private final GamePresenceProperties presenceProperties;
 
-    GameSessionService(GameStateStore store, GameLock lock, Thrower thrower) {
+    GameSessionService(
+            GameStateStore store,
+            GameLock lock,
+            Thrower thrower,
+            Clock clock,
+            GameTurnProperties turnProperties,
+            GamePresenceProperties presenceProperties) {
         this.store = store;
         this.lock = lock;
         this.thrower = thrower;
+        this.clock = clock;
+        this.turnProperties = turnProperties;
+        this.presenceProperties = presenceProperties;
     }
 
     /**
@@ -50,9 +66,18 @@ public class GameSessionService {
      * @param firstSeat 먼저 던지는 자리(0 또는 1)
      */
     public GameSession create(List<Long> playerIds, int firstSeat) {
+        Instant now = now();
         GameSession session =
-                new GameSession(UUID.randomUUID().toString(), playerIds, 0, Game.start(firstSeat));
-        if (!store.create(session)) {
+                new GameSession(
+                        UUID.randomUUID().toString(),
+                        playerIds,
+                        0,
+                        Game.start(firstSeat),
+                        now.plus(turnProperties.limit()),
+                        List.of(0, 0),
+                        null);
+        // 두 사람 모두 아직 판에 들어오지 않았으므로 이탈 마감을 함께 올린다.
+        if (!store.create(session, now.plus(presenceProperties.grace()))) {
             throw new IllegalStateException("이미 있는 게임 번호다: " + session.gameId());
         }
         return session;
@@ -90,9 +115,7 @@ public class GameSessionService {
                 throw new BusinessException(GameErrorCode.GAME_STATE_STALE);
             }
             Game.Update update = action.apply(session.game(), seat);
-            GameSession next =
-                    session.next(
-                            update.game(), session.turnDeadline(), session.timeoutStreaks(), null);
+            GameSession next = reflect(session, update, resetStreak(session, seat));
             if (!store.saveIfLocked(next, token)) {
                 log.warn("잠금이 만료돼 게임 행동을 저장하지 않았다. gameId={} seq={}", gameId, expectedSeq);
                 throw new BusinessException(GameErrorCode.GAME_BUSY);
@@ -101,6 +124,30 @@ public class GameSessionService {
         } finally {
             releaseQuietly(gameId, token);
         }
+    }
+
+    /** 저장 형식이 밀리초까지만 담으므로 시각을 밀리초로 자른다(저장했다 읽은 값이 메모리의 값과 같아야 한다). */
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    /** 그 자리 사람이 직접 행동했다: 그 자리의 연속 시간 초과만 0으로 되돌린다. */
+    private static List<Integer> resetStreak(GameSession session, int seat) {
+        List<Integer> streaks = new ArrayList<>(session.timeoutStreaks());
+        streaks.set(seat, 0);
+        return streaks;
+    }
+
+    /** 엔진이 낸 결과를 다음 상태로 옮긴다. 끝났으면 마감 없이 끝난 이유를 남기고, 아니면 지금부터 새로 마감을 센다. */
+    private GameSession reflect(GameSession session, Game.Update update, List<Integer> streaks) {
+        GameEvent.GameOver.Reason endReason =
+                update.events().stream()
+                        .filter(GameEvent.GameOver.class::isInstance)
+                        .map(e -> ((GameEvent.GameOver) e).reason())
+                        .findFirst()
+                        .orElse(null);
+        Instant deadline = update.game().isOver() ? null : now().plus(turnProperties.limit());
+        return session.next(update.game(), deadline, streaks, endReason);
     }
 
     /** 잠금을 풀지 못해도 이미 저장한 행동은 성공이다. 남은 잠금은 만료 시간이 지나면 풀린다. */

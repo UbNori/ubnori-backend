@@ -14,7 +14,9 @@ import com.ubnori.game.engine.Thrower;
 import com.ubnori.game.engine.Turn;
 import com.ubnori.game.engine.YutResult;
 import com.ubnori.global.exception.BusinessException;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -49,6 +51,8 @@ class GameSessionServiceTest {
     @Autowired GameLock lock;
     @Autowired GameStateCodec codec;
     @Autowired GameStateProperties properties;
+    @Autowired GameTurnProperties turnProperties;
+    @Autowired GamePresenceProperties presenceProperties;
     @Autowired StringRedisTemplate redis;
 
     @Test
@@ -103,6 +107,115 @@ class GameSessionServiceTest {
         assertThat(moved.session().game().currentSeat()).isEqualTo(1);
         assertThat(saved(id)).isEqualTo(moved.session());
         assertThat(redis.hasKey(GameLock.key(id))).isFalse();
+    }
+
+    @Test
+    void 새_게임은_마감과_두_자리의_이탈_마감을_색인에_올린다() {
+        TestClock clock = new TestClock();
+        GameSessionService service = newService(store, lock, () -> YutResult.DO, clock);
+
+        GameSession created = service.create(List.of(ZERO, ONE), 0);
+
+        Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        assertThat(created.turnDeadline()).isEqualTo(now.plus(turnProperties.limit()));
+        assertThat(created.timeoutStreaks()).containsExactly(0, 0);
+        assertThat(created.endReason()).isNull();
+        assertThat(saved(created.gameId())).isEqualTo(created);
+        String id = created.gameId();
+        assertThat(score(DeadlineIndex.turnMember(id)))
+                .isEqualTo(
+                        (double)
+                                created.turnDeadline().plus(turnProperties.slack()).toEpochMilli());
+        for (int seat = 0; seat < 2; seat += 1) {
+            assertThat(score(DeadlineIndex.absentMember(id, seat)))
+                    .isEqualTo((double) now.plus(presenceProperties.grace()).toEpochMilli());
+        }
+    }
+
+    @Test
+    void 던지기와_이동이_반영될_때마다_마감이_지금부터_다시_센다() {
+        TestClock clock = new TestClock();
+        GameSessionService service = newService(store, lock, () -> YutResult.GAE, clock);
+        String id = service.create(List.of(ZERO, ONE), 0).gameId();
+
+        clock.advance(Duration.ofSeconds(5));
+        GameSession thrown = service.throwSticks(id, ZERO, 0).session();
+        assertThat(thrown.turnDeadline())
+                .isEqualTo(
+                        clock.instant()
+                                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+                                .plus(turnProperties.limit()));
+
+        clock.advance(Duration.ofSeconds(7));
+        GameSession moved = service.move(id, ZERO, 1, YutResult.GAE, 0).session();
+        assertThat(moved.turnDeadline())
+                .isEqualTo(
+                        clock.instant()
+                                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+                                .plus(turnProperties.limit()));
+        assertThat(score(DeadlineIndex.turnMember(id)))
+                .isEqualTo(
+                        (double) moved.turnDeadline().plus(turnProperties.slack()).toEpochMilli());
+    }
+
+    @Test
+    void 사람이_직접_행동하면_그_자리의_연속_시간_초과만_0이_된다() {
+        String id = UUID.randomUUID().toString();
+        store.create(
+                new GameSession(
+                        id,
+                        List.of(ZERO, ONE),
+                        0,
+                        Game.start(0),
+                        Instant.now().plusSeconds(20),
+                        List.of(2, 2),
+                        null));
+        GameSessionService service = serviceThrowing(YutResult.GAE);
+
+        GameSession after = service.throwSticks(id, ZERO, 0).session();
+
+        assertThat(after.timeoutStreaks()).containsExactly(0, 2);
+    }
+
+    @Test
+    void 졸업으로_끝나면_마감이_없고_끝난_이유가_남고_색인_항목이_모두_사라진다() {
+        List<Piece> pieces = new ArrayList<>();
+        for (int piece = 0; piece < 3; piece += 1) {
+            pieces.add(new Piece(piece, PieceState.FINISHED, List.of()));
+        }
+        pieces.add(
+                new Piece(3, PieceState.ON_BOARD, IntStream.rangeClosed(0, 19).boxed().toList()));
+        Game almostOver =
+                new Game(
+                        List.of(new Side(pieces), Side.initial()),
+                        0,
+                        new Turn(List.of(YutResult.DO), 0, 0),
+                        null);
+        String id = UUID.randomUUID().toString();
+        store.create(
+                new GameSession(
+                        id,
+                        List.of(ZERO, ONE),
+                        3,
+                        almostOver,
+                        Instant.now().plusSeconds(20),
+                        List.of(0, 0),
+                        null),
+                Instant.now().plusSeconds(60));
+        assertThat(score(DeadlineIndex.turnMember(id))).isNotNull();
+
+        GameSession last = serviceThrowing().move(id, ZERO, 3, YutResult.DO, 3).session();
+
+        assertThat(last.turnDeadline()).isNull();
+        assertThat(last.endReason()).isEqualTo(GameEvent.GameOver.Reason.COMPLETED);
+        assertThat(saved(id)).isEqualTo(last);
+        assertThat(score(DeadlineIndex.turnMember(id))).isNull();
+        assertThat(score(DeadlineIndex.absentMember(id, 0))).isNull();
+        assertThat(score(DeadlineIndex.absentMember(id, 1))).isNull();
+    }
+
+    private Double score(String member) {
+        return redis.opsForZSet().score(DeadlineIndex.KEY, member);
     }
 
     @Test
@@ -187,8 +300,7 @@ class GameSessionServiceTest {
                     return YutResult.DO;
                 };
         // 느린 CI에서도 GAME_BUSY가 섞이지 않게 넉넉히 기다린다.
-        GameSessionService service =
-                new GameSessionService(store, lockWaiting(Duration.ofSeconds(20)), slow);
+        GameSessionService service = newService(store, lockWaiting(Duration.ofSeconds(20)), slow);
 
         try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
             for (int round = 0; round < 3; round += 1) {
@@ -230,8 +342,7 @@ class GameSessionServiceTest {
         String id = created.gameId();
         redis.opsForValue().set(GameLock.key(id), "처리 중인 요청", Duration.ofMinutes(1));
         GameSessionService impatient =
-                new GameSessionService(
-                        store, lockWaiting(Duration.ofMillis(100)), () -> YutResult.DO);
+                newService(store, lockWaiting(Duration.ofMillis(100)), () -> YutResult.DO);
 
         assertError(() -> impatient.throwSticks(id, ZERO, 0), GameErrorCode.GAME_BUSY);
 
@@ -244,7 +355,7 @@ class GameSessionServiceTest {
         String id = autowired.create(List.of(ZERO, ONE), 0).gameId();
         GameSession before = saved(id);
         GameSessionService service =
-                new GameSessionService(
+                newService(
                         store,
                         lock,
                         () -> {
@@ -262,7 +373,7 @@ class GameSessionServiceTest {
         String id = autowired.create(List.of(ZERO, ONE), 0).gameId();
         GameSession before = saved(id);
         GameSessionService service =
-                new GameSessionService(
+                newService(
                         store,
                         lock,
                         () -> {
@@ -324,7 +435,7 @@ class GameSessionServiceTest {
         Mockito.doThrow(new IllegalStateException("Redis 연결 끊김"))
                 .when(failing)
                 .release(Mockito.anyString(), Mockito.anyString());
-        GameSessionService service = new GameSessionService(store, failing, () -> YutResult.DO);
+        GameSessionService service = newService(store, failing, () -> YutResult.DO);
 
         GameSessionService.Applied applied = service.throwSticks(id, ZERO, 0);
 
@@ -333,9 +444,17 @@ class GameSessionServiceTest {
         assertThat(redis.getExpire(GameLock.key(id), TimeUnit.MILLISECONDS)).isPositive();
     }
 
+    private GameSessionService newService(GameStateStore s, GameLock l, Thrower t) {
+        return newService(s, l, t, Clock.systemUTC());
+    }
+
+    private GameSessionService newService(GameStateStore s, GameLock l, Thrower t, Clock clock) {
+        return new GameSessionService(s, l, t, clock, turnProperties, presenceProperties);
+    }
+
     private GameSessionService serviceThrowing(YutResult... results) {
         Deque<YutResult> queue = new ArrayDeque<>(List.of(results));
-        return new GameSessionService(store, lock, queue::remove);
+        return newService(store, lock, queue::remove);
     }
 
     private GameLock lockWaiting(Duration wait) {
