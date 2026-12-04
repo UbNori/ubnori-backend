@@ -45,7 +45,7 @@ class GameMessagesTest {
                         new GameEvent.Captured(0, 1, List.of(2, 3), 7),
                         new GameEvent.GradeUp(0, 1),
                         new GameEvent.TurnChanged(1),
-                        new GameEvent.GameOver(0));
+                        new GameEvent.GameOver(0, GameEvent.GameOver.Reason.COMPLETED));
 
         String actual = json.writeValueAsString(GameMessages.ActionMessage.of("g1", applied));
 
@@ -63,7 +63,7 @@ class GameMessagesTest {
                                 + "{\"type\":\"GRADE_UP\",\"seat\":0,\"finishedCount\":1,"
                                 + "\"grade\":2,\"graduated\":false},"
                                 + "{\"type\":\"TURN_CHANGED\",\"seat\":1},"
-                                + "{\"type\":\"GAME_OVER\",\"winnerSeat\":0}]}");
+                                + "{\"type\":\"GAME_OVER\",\"winnerSeat\":0,\"reason\":\"COMPLETED\"}]}");
     }
 
     @Test

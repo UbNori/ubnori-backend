@@ -57,6 +57,21 @@ public sealed interface GameEvent {
     /** 차례가 {@code seat}에게 넘어갔다. */
     record TurnChanged(int seat) implements GameEvent {}
 
-    /** 말 4개를 먼저 모두 낸 {@code winnerSeat}이 졸업(승리)했다. */
-    record GameOver(int winnerSeat) implements GameEvent {}
+    /**
+     * 게임이 끝났다. 말 4개를 먼저 모두 낸 {@code winnerSeat}이 졸업(승리)했거나, 상대가 기권패 했다.
+     *
+     * @param reason 끝난 이유
+     */
+    record GameOver(int winnerSeat, Reason reason) implements GameEvent {
+
+        /** 끝난 이유. */
+        public enum Reason {
+            /** 말 4개를 모두 내 졸업했다. */
+            COMPLETED,
+            /** 같은 자리가 연달아 시간 초과해 기권패 했다. */
+            IDLE_FORFEIT,
+            /** 연결이 끊긴 채 유예 시간이 지나 기권패 했다. */
+            ABSENT_FORFEIT
+        }
+    }
 }

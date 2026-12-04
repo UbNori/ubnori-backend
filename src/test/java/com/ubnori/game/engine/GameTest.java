@@ -303,7 +303,8 @@ class GameTest {
             assertThat(update.events()).hasSize(3);
             assertThat(update.events().get(0)).isInstanceOf(Moved.class);
             assertThat(update.events().get(1)).isEqualTo(new GradeUp(0, 4));
-            assertThat(update.events().get(2)).isEqualTo(new GameOver(0));
+            assertThat(update.events().get(2))
+                    .isEqualTo(new GameOver(0, GameOver.Reason.COMPLETED));
             assertThat(update.game().winnerSeat()).isZero();
             assertThat(update.game().isOver()).isTrue();
             assertThat(update.game().turn().pending()).isEmpty();
@@ -321,7 +322,10 @@ class GameTest {
             Game.Update update = game.move(0, YutResult.GAE, 2);
 
             assertThat(update.events())
-                    .containsSubsequence(new GradeUp(0, 3), new GradeUp(0, 4), new GameOver(0));
+                    .containsSubsequence(
+                            new GradeUp(0, 3),
+                            new GradeUp(0, 4),
+                            new GameOver(0, GameOver.Reason.COMPLETED));
         }
 
         @Test
@@ -402,6 +406,138 @@ class GameTest {
                                             0,
                                             Turn.start(),
                                             5));
+        }
+    }
+
+    @Nested
+    class 기권 {
+
+        @Test
+        void 차례가_아닌_자리도_질_수_있고_상대가_이긴다() {
+            Game game = Game.start(0);
+
+            Game.Update update = game.forfeit(1, GameOver.Reason.ABSENT_FORFEIT);
+
+            assertThat(update.events())
+                    .containsExactly(new GameOver(0, GameOver.Reason.ABSENT_FORFEIT));
+            assertThat(update.game().winnerSeat()).isZero();
+            assertThat(update.game().isOver()).isTrue();
+            assertThat(update.game().currentSeat()).isZero();
+            assertThat(update.game().turn()).isEqualTo(new Turn(List.of(), 0, 0));
+        }
+
+        @Test
+        void 차례인_자리가_져도_상대가_이긴다() {
+            Game.Update update = Game.start(0).forfeit(0, GameOver.Reason.IDLE_FORFEIT);
+
+            assertThat(update.game().winnerSeat()).isEqualTo(1);
+            assertThat(update.events())
+                    .containsExactly(new GameOver(1, GameOver.Reason.IDLE_FORFEIT));
+        }
+
+        @Test
+        void 끝난_게임은_기권할_수_없다() {
+            Game over = Game.start(0).forfeit(1, GameOver.Reason.IDLE_FORFEIT).game();
+
+            rejected(() -> over.forfeit(0, GameOver.Reason.ABSENT_FORFEIT), Reason.GAME_OVER);
+        }
+
+        @Test
+        void 기권_이유로_졸업은_쓸_수_없다() {
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> Game.start(0).forfeit(0, GameOver.Reason.COMPLETED));
+        }
+
+        @Test
+        void 없는_자리는_기권할_수_없다() {
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> Game.start(0).forfeit(2, GameOver.Reason.IDLE_FORFEIT));
+        }
+
+        @Test
+        void 졸업으로_끝나면_이유는_COMPLETED다() {
+            Game game =
+                    moving(
+                            side(flown(0), flown(1), flown(2), at(3, 19)),
+                            side(at(0, 5)),
+                            YutResult.DO);
+
+            assertThat(game.move(0, YutResult.DO, 3).events())
+                    .last()
+                    .isEqualTo(new GameOver(0, GameOver.Reason.COMPLETED));
+        }
+    }
+
+    @Nested
+    class 자동_이동_제안 {
+
+        @Test
+        void 판_위의_말이_입학_대기_말보다_먼저다() {
+            Game game = moving(side(at(2, 10)), Side.initial(), YutResult.GAE);
+
+            assertThat(game.suggestMove()).isEqualTo(new Game.MoveChoice(YutResult.GAE, 2));
+        }
+
+        @Test
+        void 도착까지_남은_칸이_더_적은_말을_고른다() {
+            Game game = moving(side(at(0, 5), at(1, 14)), Side.initial(), YutResult.DO);
+
+            assertThat(game.suggestMove().pieceId()).isEqualTo(1);
+        }
+
+        @Test
+        void 남은_칸이_같으면_번호가_작은_말이다() {
+            Game game = moving(side(at(2, 7), at(3, 7)), Side.initial(), YutResult.DO);
+
+            assertThat(game.suggestMove().pieceId()).isEqualTo(2);
+        }
+
+        @Test
+        void 입학_대기_말만_있으면_가장_작은_번호다() {
+            Game game = moving(Side.initial(), Side.initial(), YutResult.YUT);
+
+            assertThat(game.suggestMove()).isEqualTo(new Game.MoveChoice(YutResult.YUT, 0));
+        }
+
+        @Test
+        void 쌓인_결과_중_먼저_쌓인_것을_쓴다() {
+            Game game = moving(side(at(0, 3)), Side.initial(), YutResult.MO, YutResult.DO);
+
+            assertThat(game.suggestMove().result()).isEqualTo(YutResult.MO);
+        }
+
+        @Test
+        void 날아간_말은_고르지_않는다() {
+            Game game = moving(side(flown(0), at(1, 3)), Side.initial(), YutResult.DO);
+
+            assertThat(game.suggestMove().pieceId()).isEqualTo(1);
+        }
+
+        @Test
+        void 빽도는_판_위의_말만_쓸_수_있다() {
+            Game game = moving(side(at(3, 4)), Side.initial(), YutResult.BACK_DO);
+
+            assertThat(game.suggestMove()).isEqualTo(new Game.MoveChoice(YutResult.BACK_DO, 3));
+        }
+
+        @Test
+        void 던지기_단계에서는_제안할_수_없다() {
+            rejected(() -> Game.start(0).suggestMove(), Reason.NOT_MOVE_PHASE);
+        }
+
+        @Test
+        void 끝난_게임에서는_제안할_수_없다() {
+            Game over = Game.start(0).forfeit(1, GameOver.Reason.IDLE_FORFEIT).game();
+
+            rejected(over::suggestMove, Reason.GAME_OVER);
+        }
+
+        @Test
+        void 제안한_이동은_그대로_실행할_수_있다() {
+            Game game = moving(side(at(0, 8), at(1, 12)), Side.initial(), YutResult.GEOL);
+            Game.MoveChoice choice = game.suggestMove();
+
+            assertThat(game.move(0, choice.result(), choice.pieceId()).events()).isNotEmpty();
         }
     }
 }

@@ -85,7 +85,8 @@ public final class GameMessages {
                         new GradeUpMessage(
                                 "GRADE_UP", e.seat(), e.finishedCount(), e.grade(), e.graduated());
                 case GameEvent.TurnChanged e -> new TurnChangedMessage("TURN_CHANGED", e.seat());
-                case GameEvent.GameOver e -> new GameOverMessage("GAME_OVER", e.winnerSeat());
+                case GameEvent.GameOver e ->
+                        new GameOverMessage("GAME_OVER", e.winnerSeat(), e.reason());
             };
         }
     }
@@ -106,7 +107,8 @@ public final class GameMessages {
 
     public record TurnChangedMessage(String type, int seat) implements EventMessage {}
 
-    public record GameOverMessage(String type, int winnerSeat) implements EventMessage {}
+    public record GameOverMessage(String type, int winnerSeat, GameEvent.GameOver.Reason reason)
+            implements EventMessage {}
 
     /** 던지기·이동 직후의 차례 상태. */
     public record TurnMessage(List<YutResult> pending, int throwsLeft, int bonusThrows) {

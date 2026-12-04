@@ -120,10 +120,75 @@ public record Game(List<Side> sides, int currentSeat, Turn turn, Integer winnerS
         nextSides.set(other, theirsAfter);
         if (moved.side().finishedCount() == Side.PIECES) {
             // 졸업: 바로 끝난다. 남은 결과와 추가 던지기는 버린다.
-            events.add(new GameEvent.GameOver(seat));
+            events.add(new GameEvent.GameOver(seat, GameEvent.GameOver.Reason.COMPLETED));
             return new Update(new Game(nextSides, seat, new Turn(List.of(), 0, 0), seat), events);
         }
         return passTurnIfDone(new Game(nextSides, seat, next, null), events);
+    }
+
+    /**
+     * 던지거나 말을 움직이는 자리가 쓸 수 있는 이동 하나(결과와 말).
+     *
+     * @param result 쌓인 결과 중 쓸 것
+     * @param pieceId 움직일 말(업힌 묶음이면 그중 가장 작은 번호)
+     */
+    public record MoveChoice(YutResult result, int pieceId) {}
+
+    /**
+     * 시간이 다 됐을 때 서버가 대신 고르는 이동. 쌓인 결과 중 먼저 쌓인 것을 쓰고, 그 결과를 쓸 수 있는 말 중 도착까지 남은 칸이 가장 적은 말(같으면 번호가 작은
+     * 말)을 고른다. 입학 대기 말은 출발점에서 센다.
+     *
+     * @throws GameRuleException 끝난 게임({@code GAME_OVER})이거나 이동 단계가 아닐 때({@code NOT_MOVE_PHASE})
+     */
+    public MoveChoice suggestMove() {
+        if (isOver()) {
+            throw new GameRuleException(Reason.GAME_OVER);
+        }
+        if (turn.phase() != Turn.Phase.MOVE) {
+            throw new GameRuleException(Reason.NOT_MOVE_PHASE);
+        }
+        Side mine = side(currentSeat);
+        for (YutResult result : turn.pending()) {
+            Piece best = null;
+            int bestLeft = Integer.MAX_VALUE;
+            for (Piece piece : mine.pieces()) {
+                if (!mine.canUse(piece, result)) {
+                    continue;
+                }
+                int from = piece.isOnBoard() ? piece.node() : Board.START;
+                int left = Board.route(from).size() + 1;
+                if (left < bestLeft) {
+                    best = piece;
+                    bestLeft = left;
+                }
+            }
+            if (best != null) {
+                return new MoveChoice(result, best.id());
+            }
+        }
+        // 쓸 수 없는 결과는 던질 때 이미 버려지므로 여기에 오지 않는다.
+        throw new GameRuleException(Reason.NOT_MOVE_PHASE);
+    }
+
+    /**
+     * {@code loserSeat}이 기권패 한다. 차례와 상관없이 할 수 있고, 상대가 이긴다.
+     *
+     * @param reason {@code IDLE_FORFEIT} 또는 {@code ABSENT_FORFEIT}
+     * @throws IllegalArgumentException 이유가 졸업({@code COMPLETED})이거나 없는 자리일 때
+     * @throws GameRuleException 이미 끝난 게임일 때({@code GAME_OVER})
+     */
+    public Update forfeit(int loserSeat, GameEvent.GameOver.Reason reason) {
+        requireSeat(loserSeat);
+        if (reason == GameEvent.GameOver.Reason.COMPLETED) {
+            throw new IllegalArgumentException("졸업은 기권 이유가 아니다");
+        }
+        if (isOver()) {
+            throw new GameRuleException(Reason.GAME_OVER);
+        }
+        int winner = 1 - loserSeat;
+        return new Update(
+                new Game(sides, currentSeat, new Turn(List.of(), 0, 0), winner),
+                List.of(new GameEvent.GameOver(winner, reason)));
     }
 
     /** 차례가 끝났으면 상대에게 넘긴다. */

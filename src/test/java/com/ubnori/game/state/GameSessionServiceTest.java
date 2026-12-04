@@ -308,7 +308,9 @@ class GameSessionServiceTest {
         GameSessionService.Applied last = service.move(id, ZERO, 41, YutResult.DO, 3);
 
         assertThat(last.session().game().winnerSeat()).isZero();
-        assertThat(last.events()).last().isEqualTo(new GameEvent.GameOver(0));
+        assertThat(last.events())
+                .last()
+                .isEqualTo(new GameEvent.GameOver(0, GameEvent.GameOver.Reason.COMPLETED));
         assertTtlAbout(id, properties.finishedTtl());
         assertThat(service.get(id, ONE)).isEqualTo(last.session());
         assertRule(() -> service.throwSticks(id, ONE, 42), GameRuleException.Reason.GAME_OVER);
