@@ -135,7 +135,10 @@ class StompDestinationIntegrationTest {
         for (int i = 0; i < 40; i++) {
             sender.run();
             Frame frame = client.nextWithin(Duration.ofMillis(150));
-            if (frame != null && frame.command().equals("MESSAGE")) {
+            // 판 토픽을 구독하면 서버가 접속 알림(PRESENCE)을 방송한다. 이 테스트가 확인하려는 메시지가 아니므로 건너뛴다.
+            if (frame != null
+                    && frame.command().equals("MESSAGE")
+                    && !frame.body().startsWith("{\"type\":\"PRESENCE\"")) {
                 return frame;
             }
         }
@@ -262,13 +265,16 @@ class StompDestinationIntegrationTest {
                 "/app/../x",
                 "/app/x y",
                 "/application/x",
-                // 대전 요청은 /app/games/{소문자 UUID}/(throw|move|emote) 세 모양만 열려 있다.
+                // 대전 요청은 /app/games/{소문자 UUID}/(throw|move|emote|sync) 네 모양만 열려 있다.
                 "/app/games/{id}",
                 "/app/games/{id}/",
                 "/app/games/{id}/other",
                 "/app/games/{id}/throw/",
                 "/app/games/{id}/throw/x",
                 "/app/games/{id}/THROW",
+                "/app/games/{id}/SYNC",
+                "/app/games/{id}/sync/",
+                "/app/games/{id}/sync/x",
                 "/app/games/{ID}/throw",
                 "/app/games/not-a-uuid/throw",
                 "/app/games//throw",
@@ -310,7 +316,7 @@ class StompDestinationIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"throw", "move", "emote"})
+    @ValueSource(strings = {"throw", "move", "emote", "sync"})
     void 대전_요청_주소로의_전송은_인증된_연결에서_ERROR_없이_통과한다(String action) throws Exception {
         GameSession game = game(a, b);
 

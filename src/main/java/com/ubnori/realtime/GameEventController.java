@@ -2,12 +2,14 @@ package com.ubnori.realtime;
 
 import com.ubnori.game.engine.GameRuleException;
 import com.ubnori.game.engine.YutResult;
+import com.ubnori.game.state.GamePresence;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.global.exception.ErrorCode;
 import java.security.Principal;
+import java.time.Clock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -22,8 +24,10 @@ import tools.jackson.databind.ObjectMapper;
  * 대전 요청(던지기·이동·이모티콘)을 받아 규칙 엔진에 맡기고, 결과를 방 전체에 알린다.
  *
  * <ul>
- *   <li>성공한 던지기·이동은 그 판의 두 참가자에게 {@code /topic/games/{id}}로 <b>행동 하나 = 메시지 하나</b>로 간다. 요청한 사람도 이
+ *   <li>성공한 던지기·이동은 그 판의 두 참가자에게 {@code /topic/games/{id}}로 <b>행동 하나 = 메시지 하나</b>로 간다. 방송은 서비스가 저장
+ *       직후 잠금을 쥔 채 내는 이벤트를 {@link GameBroadcaster}가 받아 한다(사람의 행동과 서버의 자동 행동이 같은 길이다). 요청한 사람도 이
  *       방송으로 결과를 받는다.
+ *   <li>{@code sync}는 지금 상태 전체({@code SNAPSHOT})를 요청한 사람에게만 {@code /user/queue/snapshot}으로 보낸다.
  *   <li>실패는 요청한 사람에게만 {@code /user/queue/errors}로 간다. 스프링의 STOMP {@code ERROR} 프레임은 연결을 닫으므로 쓰지
  *       않는다.
  * </ul>
@@ -39,24 +43,31 @@ import tools.jackson.databind.ObjectMapper;
 class GameEventController {
 
     private static final String ERRORS = "/queue/errors";
+    private static final String SNAPSHOT = "/queue/snapshot";
 
     private final GameSessionService games;
     private final PlayerAccountCheck accounts;
     private final EmoteCooldown cooldown;
+    private final GamePresence presence;
     private final SimpMessagingTemplate template;
     private final ObjectMapper mapper;
+    private final Clock clock;
 
     GameEventController(
             GameSessionService games,
             PlayerAccountCheck accounts,
             EmoteCooldown cooldown,
+            GamePresence presence,
             SimpMessagingTemplate template,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            Clock clock) {
         this.games = games;
         this.accounts = accounts;
         this.cooldown = cooldown;
+        this.presence = presence;
         this.template = template;
         this.mapper = mapper;
+        this.clock = clock;
     }
 
     @MessageMapping("/games/{gameId}/throw")
@@ -73,7 +84,7 @@ class GameEventController {
                     long seq = requireLong(request, "seq");
                     long userId = userId(principal);
                     accounts.requireActive(userId);
-                    broadcastAction(gameId, games.throwSticks(gameId, userId, seq));
+                    games.throwSticks(gameId, userId, seq);
                 });
     }
 
@@ -93,7 +104,7 @@ class GameEventController {
                     int pieceId = requireInt(request, "pieceId");
                     long userId = userId(principal);
                     accounts.requireActive(userId);
-                    broadcastAction(gameId, games.move(gameId, userId, seq, result, pieceId));
+                    games.move(gameId, userId, seq, result, pieceId);
                 });
     }
 
@@ -121,6 +132,30 @@ class GameEventController {
                 });
     }
 
+    /**
+     * 지금 상태 전체를 요청한 사람에게만 보낸다(처음 입장하거나 재접속했을 때). 상태를 바꾸지 않으므로 잠금을 잡지 않고 한 번 읽어 보낸다. 요청 본문은 읽지 않는다.
+     */
+    @MessageMapping("/games/{gameId}/sync")
+    void sync(@DestinationVariable String gameId, Principal principal) {
+        handle(
+                "SYNC",
+                gameId,
+                principal,
+                () -> {
+                    long userId = userId(principal);
+                    accounts.requireActive(userId);
+                    GameSession session = games.get(gameId, userId);
+                    int seat = session.seatOf(userId).orElseThrow();
+                    GameMessages.SnapshotMessage snapshot =
+                            GameMessages.SnapshotMessage.of(
+                                    session,
+                                    seat,
+                                    presence.connected(gameId, session.playerIds()),
+                                    clock.millis());
+                    template.convertAndSendToUser(principal.getName(), SNAPSHOT, snapshot);
+                });
+    }
+
     /** 요청 하나를 처리한다. 실패는 요청한 사람에게만 알리고, 예외는 밖으로 던지지 않는다. */
     private void handle(String action, String gameId, Principal principal, Runnable work) {
         try {
@@ -128,10 +163,6 @@ class GameEventController {
         } catch (RuntimeException e) {
             sendError(principal, gameId, action, classify(e));
         }
-    }
-
-    private void broadcastAction(String gameId, GameSessionService.Applied applied) {
-        broadcast(gameId, GameMessages.ActionMessage.of(gameId, applied));
     }
 
     /**

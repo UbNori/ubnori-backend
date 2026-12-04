@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
  *   <tr><th>동작</th><th>주소</th><th>허용</th></tr>
  *   <tr><td>SUBSCRIBE</td><td>{@code /user/queue/<이름>}</td><td>인증된 연결(자기 연결로만 온다)</td></tr>
  *   <tr><td>SUBSCRIBE</td><td>{@code /topic/games/<게임 번호>}</td><td>그 판의 참가자만</td></tr>
- *   <tr><td>SEND</td><td>{@code /app/games/<게임 번호>/throw|move|emote}</td><td>인증된 연결(참가자 확인은 처리기가 한다)</td></tr>
+ *   <tr><td>SEND</td><td>{@code /app/games/<게임 번호>/throw|move|emote|sync}</td><td>인증된 연결(참가자 확인은 처리기가 한다)</td></tr>
  * </table>
  *
  * 주소는 정확히 해석한다: 허용 글자(영문 소문자·대문자·숫자·{@code /}·{@code _}·{@code -})만 인정하고, 대소문자를 구분하며, 빈 구간({@code
@@ -30,10 +30,12 @@ class StompDestinationRules {
 
     private static final Pattern NAME = Pattern.compile("^[A-Za-z0-9_-]+$");
 
-    /** 대전 요청: {@code /app/games/<게임 번호>/(throw|move|emote)}. 처리기는 {@link GameEventController}. */
+    /**
+     * 대전 요청: {@code /app/games/<게임 번호>/(throw|move|emote|sync)}. 처리기는 {@link GameEventController}.
+     */
     private static final Pattern GAME_ACTION =
             Pattern.compile(
-                    "^/app/games/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(throw|move|emote)$");
+                    "^/app/games/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(throw|move|emote|sync)$");
 
     /** 게임 번호는 서버가 만든 UUID(소문자 36자)다. */
     private static final Pattern GAME_ID =
@@ -68,7 +70,9 @@ class StompDestinationRules {
         throw forbidden();
     }
 
-    /** 이 주소로 클라이언트가 보내도 되는지 확인한다. 대전 요청 세 가지({@code /app/games/<번호>/throw|move|emote})만 열려 있다. */
+    /**
+     * 이 주소로 클라이언트가 보내도 되는지 확인한다. 대전 요청 네 가지({@code /app/games/<번호>/throw|move|emote|sync})만 열려 있다.
+     */
     void checkSend(String destination) {
         if (isSafe(destination) && GAME_ACTION.matcher(destination).matches()) {
             return;
