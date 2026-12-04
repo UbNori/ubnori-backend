@@ -371,7 +371,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - `CONNECT`에 `Authorization: Bearer <Access 토큰>` 헤더를 실어 보낸다. 서버는 HTTP API와 같은 방식으로 확인한다(서명·만료·발급자, 역할·상태는 DB). **ACTIVE 회원만** 들어온다. 일반 회원·관리자 모두 된다(관리자의 2단계 인증은 필요 없다).
 - 성공하면 `CONNECTED`가 오고, `user-name` 헤더가 이 연결의 사용자(= 회원 번호)다. `heart-beat`는 `10000,10000`(10초).
 - **`CONNECTED`를 받은 뒤에** 구독·전송한다. 그 전에 보낸 프레임은 거절된다.
-- 연결할 때마다 **새 Access 토큰**을 쓴다(토큰은 30분). 이미 연결된 뒤 토큰이 만료돼도 연결은 끊지 않는다(끊김·재접속은 #27).
+- 연결할 때마다 **새 Access 토큰**을 쓴다(토큰은 30분). 이미 연결된 뒤 토큰이 만료돼도 연결은 끊지 않는다(끊김·재접속은 아래 "턴 타이머·이탈·재접속").
 - 같은 계정이 탭 두 개로 연결해도 된다. 개인 메시지는 그 회원의 모든 연결에 간다.
 
 ### 실패: ERROR 프레임
@@ -393,7 +393,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 | --- | --- | --- |
 | SUBSCRIBE | `/user/queue/<이름>` | 인증된 연결(서버가 `convertAndSendToUser`로 그 회원에게만 보낸다) |
 | SUBSCRIBE | `/topic/games/<게임 번호>` | 그 판의 두 참가자만 |
-| SEND | `/app/games/<게임 번호>/throw`, `/move`, `/emote` | 인증된 연결(참가자인지는 처리기가 확인한다) |
+| SEND | `/app/games/<게임 번호>/throw`, `/move`, `/emote`, `/sync` | 인증된 연결(참가자인지는 처리기가 확인한다) |
 
 주소는 정확히 해석한다: 영문·숫자·`/`·`_`·`-`만, 대소문자 구분, `//`·`..`·`*`·끝 슬래시 거절. 클라이언트가 `/topic`·`/queue`·`/user/<다른 회원>/...`으로 **직접 보내는 것도 거절**한다(기본 중계기는 받은 대로 구독자에게 뿌리기 때문이다).
 
@@ -410,7 +410,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 **방송** `/topic/games/{id}` — 그 판의 두 참가자에게. 같은 주소로 두 종류가 오고 `type`으로 가른다.
 
 ```json
-{"type":"ACTION","gameId":"…","seq":7,"events":[
+{"type":"ACTION","gameId":"…","seq":7,"deadline":1764800020000,"serverTime":1764800000000,"auto":false,"events":[
   {"type":"MOVED","seat":0,"step":{"pieceIds":[0],"result":"DO","from":0,"path":[1],"to":1,
    "finished":false,"returnedToWaiting":false,"stackedWith":[]},
    "turn":{"pending":[],"throwsLeft":0,"bonusThrows":0}},
@@ -419,6 +419,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 ```
 
 - `ACTION` 하나가 던지기·이동 **한 번**이다. `seq`는 이 행동을 반영한 **뒤**의 상태 번호이고 행동마다 1씩 는다. `events`는 일어난 순서대로다: 이동 → 잡기 → 학년 진급 → 게임 끝 또는 차례 넘김. 종류는 `THROWN`, `MOVED`, `CAPTURED`, `GRADE_UP`, `TURN_CHANGED`, `GAME_OVER`(필드는 `GameMessages`와 `GameMessagesTest`가 글자 그대로 고정한다). 값이 없는 필드(예: 날기의 `to`)도 빼지 않고 `null`로 온다.
+- `deadline`(다음 행동의 마감, 끝난 판이면 `null`)·`serverTime`·`auto`(서버가 시간 초과로 대신 한 행동이면 `true`)는 "턴 타이머·이탈·재접속"에서 설명한다.
 - `EMOTED`에는 `seq`가 없다. 이모티콘은 판 상태를 바꾸지 않고 `ACTION`의 순서(`seq`)와 별개이므로, 받는 대로 보여 주고 `lastSeq`나 건너뜀 판단에는 쓰지 않는다.
 
 **오류** `/user/queue/errors` — 요청한 사람의 연결에만. **STOMP `ERROR` 프레임이 아니라서 연결은 닫히지 않는다.**
@@ -432,7 +433,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 | `INVALID_INPUT` | 본문이 틀림(필드 없음, 형식 오류, 모르는 결과·이모티콘, 숫자 범위 초과, 깨진 JSON) |
 | `UNAUTHORIZED`, `ACCOUNT_SUSPENDED`, `VERIFICATION_REQUIRED` | 계정이 이 요청을 못 함. **요청마다 DB에서 다시 확인**하므로 연결한 뒤 정지돼도 막힌다 |
 | `GAME_NOT_FOUND`, `NOT_GAME_PLAYER` | 없는 판, 참가자 아님 |
-| `GAME_STATE_STALE`, `GAME_BUSY` | 오래된 `seq`(두 번 누름·늦게 도착한 요청), 같은 판의 다른 요청 처리 중 |
+| `GAME_STATE_STALE`, `GAME_BUSY` | 오래된 `seq`(두 번 누름·늦게 도착한 요청), 같은 판의 다른 요청 처리 중. 오류는 `/user/queue/errors`, 행동은 판 토픽으로 와서 **서로 순서가 보장되지 않는다**: 더블클릭하면 두 번째 요청의 오류가 첫 요청의 `ACTION`보다 먼저 올 수 있다 |
 | `GAME_OVER`, `NOT_YOUR_TURN`, `NOT_THROW_PHASE`, `NOT_MOVE_PHASE`, `RESULT_NOT_PENDING`, `PIECE_CANNOT_MOVE` | 규칙 위반 |
 | `EMOTE_COOLDOWN` | 이모티콘 쿨다운 안에 또 보냄 |
 | `INTERNAL_ERROR` | 모르는 서버 오류(원인은 알리지 않는다) |
@@ -442,16 +443,72 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 **클라이언트가 지킬 약속**
 
 - 결과는 방송으로만 받는다. 요청을 보낸 뒤 방송이 올 때까지 화면을 확정하지 않는다.
-- 방송은 **`seq` 순서대로** 적용한다. 번호가 건너뛰면 멈추고 최신 상태를 다시 받는다(상태를 내려주는 길은 #27).
+- 방송은 **`seq` 순서대로** 적용한다. 번호가 건너뛰면 멈추고 `sync`로 최신 상태를 다시 받는다(아래 "턴 타이머·이탈·재접속").
 - 요청에는 마지막으로 본 `seq`를 싣는다. 오류가 와도 연결은 유지된다.
 - `/user/queue/errors`도 구독해 둔다.
 
 **알아 둘 점**
 
-- 상태는 저장됐는데 방송을 보내지 못한 드문 경우, 요청한 사람에게는 오류를 보내지 않고 서버 로그에 경고만 남긴다(오류로 알리면 이미 반영된 행동을 다시 하게 된다). 클라이언트는 다음 요청의 `GAME_STATE_STALE`이나 건너뛴 번호로 알아챈다. 놓친 이벤트를 다시 받는 일은 #27이다.
-- 방송은 잠금을 푼 뒤에 보낸다. 다음 요청은 직전 방송의 `seq`를 들고 와야 해서 순서는 자연히 지켜지고, 서버가 스스로 행동하는 #27(자동 진행)에서 순서가 문제가 되면 그때 다시 본다.
+- 상태는 저장됐는데 방송을 중계기에 넘기지 못한 드문 경우, 요청한 사람에게는 오류를 보내지 않고 서버 로그에 경고만 남긴다(오류로 알리면 이미 반영된 행동을 다시 하게 된다). **잡는 것은 중계기에 넘길 때의 실패뿐**이다. 넘긴 뒤 구독자에게 가는 도중의 손실은 알 수 없다. 클라이언트는 건너뛴 번호나 `GAME_STATE_STALE`로 알아채고 `sync`로 다시 받는다.
+- 방송은 **잠금을 쥔 채** 보낸다(저장한 직후, 잠금을 풀기 전에 `GameActionApplied` 이벤트를 동기로 낸다). 같은 판의 방송은 사람이 한 행동이든 서버가 대신 한 행동이든 상태 번호 순서대로 나간다.
 - 게임이 끝났을 때의 후속 처리(#30 결과 저장, #31 점수)는 이 이슈에 없다. `GameEventController`가 방송하는 자리(`GAME_OVER`가 든 `Applied`를 받은 직후)가 연결점이다.
 - 요청 본문은 로그에 남기지 않는다. 모르는 예외는 예외 종류만 남는다.
+
+### 턴 타이머·이탈·재접속
+
+설계는 `docs/superpowers/specs/2026-12-04-game-timer-design.md`, 코드는 `game.state`(`GameSessionService`·`GameTimerScanner`·`DeadlineIndex`·`GamePresence`)와 `realtime`(`PresenceTracker`·`GameBroadcaster`).
+
+**시간 규칙**
+
+- 던지기·이동 **한 번마다** 제한 시간(`limit`, 기본 20초)을 새로 센다. 마감은 `ACTION`의 `deadline`(서버 시각, epoch ms)으로 알려 준다. 클라이언트는 `serverTime`과 자기 시계의 차이로 남은 시간을 보정해 표시만 하고, **판정은 서버만** 한다.
+- 마감이 지나고 `slack`(기본 1초, 마감 직전에 보낸 요청이 늦게 도착하는 것을 봐준다)이 더 지나면 서버가 대신 행동한다: 던지기 단계면 던지고, 이동 단계면 쌓인 결과 중 먼저 쌓인 것을 쓰고 도착까지 남은 칸이 가장 적은 말(같으면 번호가 작은 말)을 움직인다. 이 `ACTION`은 `auto: true`다.
+- **같은 자리가 연달아 `max-timeouts`(기본 3)번째 시간 초과**를 하면 대신 행동하지 않고 기권패(`GAME_OVER`의 `reason: IDLE_FORFEIT`). 그 자리가 직접 행동하면 연속 횟수는 0으로 돌아간다. 상대 자리의 횟수는 건드리지 않는다.
+- **이탈**: 판의 토픽을 구독한 연결이 그 회원에게 하나도 없게 되면(구독 해제·연결 끊김, 탭이 둘이면 둘 다) `grace`(기본 60초) 안에 돌아오지 않을 때 기권패(`reason: ABSENT_FORFEIT`). 두 사람 모두 없으면 이탈 마감이 더 이른 쪽(같으면 작은 자리)이 진다. 판을 만들 때 아직 아무도 들어오지 않았으므로 두 자리 모두 `grace`부터 센다.
+- 끝난 판에서는 모든 마감을 지운다.
+
+**새 메시지** (`GameMessagesTest`가 글자 그대로 고정한다)
+
+```json
+{"type":"ACTION","gameId":"…","seq":8,"deadline":1764800040000,"serverTime":1764800020100,"auto":true,"events":[…]}
+{"type":"PRESENCE","gameId":"…","seat":1,"connected":false,"graceDeadline":1764800080000}
+{"type":"SNAPSHOT","gameId":"…","seq":12,"serverTime":1764800000000,"mySeat":0,"currentSeat":1,
+ "winnerSeat":null,"endReason":null,"turn":{"pending":["GAE"],"throwsLeft":0,"bonusThrows":0},
+ "deadline":1764800019000,"sides":[[{"id":0,"state":"ON_BOARD","node":7},…],[…]],"connected":[true,false]}
+```
+
+- `PRESENCE`(판 토픽)는 한 회원의 접속 상태가 **바뀔 때만** 온다. `connected: false`면 `graceDeadline`(그 시각에 기권패)이 있고, 접속하면 `null`이다. `seq`가 없다 — `ACTION`의 순서와 상관없이 받는 대로 보여 준다(`EMOTED`와 같다).
+- `SNAPSHOT`(`/user/queue/snapshot`, 요청한 사람의 연결에만)은 지금 상태 전체다. 끝난 판이면 `winnerSeat`·`endReason`이 채워지고 `deadline`은 `null`이다. 말은 `state`가 `WAITING`/`ON_BOARD`/`FINISHED`이고 `node`는 `ON_BOARD`일 때만 값이 있다.
+
+**들어올 때·재접속할 때 (순서가 중요하다)**
+
+1. `/user/queue/snapshot`, `/user/queue/errors`, `/topic/games/{id}`를 **구독**한다(토픽을 구독하는 순간이 접속이다).
+2. `/app/games/{id}/sync`를 보낸다(본문 없음). 참가자가 아니면 `/user/queue/errors`로 `NOT_GAME_PLAYER`가 온다.
+3. `SNAPSHOT`을 받으면 그 `seq`까지의 상태로 화면을 정하고, 그보다 **`seq`가 큰 `ACTION`만** 적용한다(snapshot보다 먼저 와 있던 `ACTION`은 버린다).
+4. 이후 `ACTION`의 `seq`가 이전 값 + 1이 아니면(건너뜀) 적용을 멈추고 다시 `sync`한다.
+
+구독 → `sync` 순서로 해야 그 사이의 행동을 놓치지 않는다(반대로 하면 스냅샷과 구독 사이의 행동이 빠질 수 있다).
+
+**설정**
+
+| 이름 | 기본 | 뜻 |
+| --- | --- | --- |
+| `ubnori.game.turn.limit` | 20s | 던지기·이동 한 번의 제한 시간 |
+| `ubnori.game.turn.slack` | 1s | 마감 뒤 서버가 대신 행동하기까지 더 기다리는 시간(0 가능) |
+| `ubnori.game.turn.max-timeouts` | 3 | 연달아 이 횟수째 시간 초과면 기권패(1 이상) |
+| `ubnori.game.presence.grace` | 60s | 접속한 사람이 없게 된 뒤 기권패까지 |
+| `ubnori.game.presence.ttl` | 60s | 연결 기록의 유효 시간(서버가 죽어 정리 못 한 기록이 사라지는 시간) |
+| `ubnori.game.presence.refresh` | 20s | 서버가 자기 연결 기록을 늘리는 주기(`ttl`보다 짧아야 한다) |
+| `ubnori.game.timer.scan-interval` | 500ms | 마감 색인을 훑는 주기 |
+
+1ms 미만 같은 잘못된 값이면 서버가 뜨지 않는다. 마감은 Redis의 정렬 집합 `game:deadlines`(멤버 `TURN:{id}`, `ABSENT:{id}:{자리}`)에 상태와 **같은 스크립트로** 올리고, 모든 서버가 주기로 훑는다(리더 없음). 색인은 힌트이고 사실은 판 상태라서, 처리 때 잠금 안에서 상태를 다시 읽어 확인한다 — 서버 둘이 같은 항목을 집어도 한 번만 반영된다.
+
+**알아 둘 점**
+
+- **Redis Cluster는 지원하지 않는다.** 마감 색인 `game:deadlines`는 한 키이고 저장 스크립트가 판 키와 함께 건드리므로 서로 다른 슬롯을 한 스크립트에서 다룰 수 없다. 단일 노드 또는 Sentinel 구성만 쓴다.
+- **끊김 감지는 하트비트 때문에 늦을 수 있다.** 브라우저를 닫거나 네트워크가 끊겨 연결이 정상 종료되지 못하면 서버는 하트비트(10초 간격) 시간이 지나야 알아챈다. 이탈 `grace`는 이 지연과 별개로 그 뒤부터 센다.
+- **서버가 죽으면** 그 서버의 연결 기록은 `ttl`이 지나야 사라지므로, 그동안은 접속 중으로 보일 수 있다(최대 `ttl`). 판 자체는 Redis에 있어서 다른 서버로 이어지고 마감 검사도 다른 서버가 한다.
+- 마감 검사 스레드는 `spring.task.scheduling.pool.size`(4)를 쓴다. 중계기의 하트비트와 다른 `@Scheduled` 작업과 섞이지 않게 `SchedulingConfig`의 스케줄러를 쓴다.
+- 서버가 대신 한 행동도 사람이 한 행동과 같은 길(잠금 → 재확인 → 저장 → 방송)을 지난다. 그래서 같은 판에서 마감 처리와 사람의 요청이 겹치면 한쪽은 `GAME_STATE_STALE`/`GAME_BUSY`를 받고 `sync`로 다시 맞춘다.
 
 ### 설정 (`ubnori.websocket.*`)
 
