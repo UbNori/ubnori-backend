@@ -3,6 +3,11 @@ spring:
     name: ubnori-backend
   profiles:
     default: local
+  task:
+    scheduling:
+      # 마감 검사기가 오래 걸리는 예약 작업(증명서 파기 등)에 막혀 대신 행동이 늦어지지 않게 스레드를 나눈다.
+      pool:
+        size: 4
   flyway:
     enabled: true
     locations: classpath:db/migration
