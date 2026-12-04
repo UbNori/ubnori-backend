@@ -250,6 +250,23 @@ class GameSessionServiceTimerTest {
     }
 
     @Test
+    void 낡은_호출이_닿기_전에_새_유예가_시작됐으면_기권하지_않는다() {
+        String id = newGame();
+        clock.advance(presenceProperties.grace());
+        Instant stale = now();
+        // 검사기가 항목을 집은 뒤 그 사람이 돌아왔다가 곧바로 다시 끊겼다(새 유예가 시작됨).
+        clock.advance(Duration.ofSeconds(5));
+        presence.join(id, ZERO, "a");
+        presence.leave(id, ZERO, "a");
+
+        assertThat(service.runAbsence(id, 0, stale)).isEmpty();
+
+        assertThat(saved(id).game().isOver()).isFalse();
+        assertThat(score(DeadlineIndex.absentMember(id, 0))).isNotNull();
+        assertThat(published).isEmpty();
+    }
+
+    @Test
     void 접속이_없으면_기권패이고_그_판의_색인_항목이_모두_사라진다() {
         String id = newGame();
         presence.join(id, ONE, "b");
@@ -316,6 +333,7 @@ class GameSessionServiceTimerTest {
         service.throwSticks(id, ZERO, 0);
         pastDeadline();
         service.runTurnTimeout(id, now());
+        clock.advance(presenceProperties.grace());
         service.runAbsence(id, 0, now());
 
         assertThat(published)

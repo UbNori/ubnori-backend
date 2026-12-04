@@ -58,6 +58,8 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.setErrorHandler(errorHandler);
+        // 한 연결의 프레임을 받은 순서대로 처리한다: "구독 → sync" 순서가 서버에서도 지켜진다.
+        registry.setPreserveReceiveOrder(true);
         // 접속을 허용하는 출처는 CORS와 같은 목록이다. 비어 있으면 다른 출처의 브라우저 접속은 모두 거절된다.
         registry.addEndpoint(ENDPOINT)
                 .setAllowedOrigins(cors.allowedOrigins().toArray(String[]::new));

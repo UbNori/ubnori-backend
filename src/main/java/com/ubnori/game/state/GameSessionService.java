@@ -198,6 +198,11 @@ public class GameSessionService {
                         return Optional.empty();
                     }
                     GameSession session = found.get();
+                    // 검사기가 항목을 집은 뒤 그 사람이 돌아왔다 다시 끊겨 새 유예가 시작됐을 수 있다. 지금 마감이 안 닿았으면 건드리지 않는다.
+                    Optional<Instant> due = index.dueOf(DeadlineIndex.absentMember(gameId, seat));
+                    if (due.isEmpty() || due.get().isAfter(now)) {
+                        return Optional.empty();
+                    }
                     if (presence.isPresent(gameId, session.playerIds().get(seat))) {
                         index.remove(DeadlineIndex.absentMember(gameId, seat));
                         return Optional.empty();
