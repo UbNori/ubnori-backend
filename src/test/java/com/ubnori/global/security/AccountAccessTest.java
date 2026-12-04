@@ -236,4 +236,16 @@ class AccountAccessTest {
         assertThat(AccountAccess.activeDenial(null)).contains(CommonErrorCode.UNAUTHORIZED);
         assertThat(AccountAccess.activeDenial(anonymous)).contains(CommonErrorCode.UNAUTHORIZED);
     }
+
+    @Test
+    void 계정_상태만으로_판정해도_Authentication_판정과_모든_상태에서_같다() {
+        for (AccountStatus status : AccountStatus.values()) {
+            assertThat(AccountAccess.activeDenialFor(status))
+                    .as("상태 %s", status)
+                    .isEqualTo(AccountAccess.activeDenial(member(Role.USER, status)));
+        }
+        assertThat(AccountAccess.activeDenialFor(AccountStatus.ACTIVE)).isEmpty();
+        assertThat(AccountAccess.activeDenialFor(AccountStatus.SUSPENDED))
+                .contains(AuthErrorCode.ACCOUNT_SUSPENDED);
+    }
 }

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -46,6 +47,44 @@ class StompDestinationIntegrationTest {
 
     private static final String ORIGIN = "http://localhost:5173";
     private static final Duration QUIET = Duration.ofMillis(800);
+    private static final String LOST_ERROR_FRAME = "ERROR 프레임이 오지 않았다";
+    private static final int ATTEMPTS = 3;
+
+    /** 던질 수 있는 검사 본문. */
+    @FunctionalInterface
+    private interface Check {
+        void run() throws Exception;
+    }
+
+    /**
+     * 거절 확인(ERROR 프레임을 받는 검사)을 새 연결로 최대 {@value #ATTEMPTS}번까지 해 본다.
+     *
+     * <p>CI(GitHub Actions)에서만 가끔(#25와 #26에서 합쳐 세 번) 서버가 거절하고 ERROR 프레임을 예외 없이 보내고 연결도 닫았는데 클라이언트가
+     * 프레임을 하나도 못 받는 일이 있었다. 서버 로그로 거절과 전송 성공은 확인됐고, 로컬에서는 CPU 부하를 줘도 재현되지 않아 원인은 모른다. 프레임이 유실된 경우에만
+     * 다시 해 보고(다른 실패는 바로 실패), 다시 한 경우는 표준 오류에 남긴다. 세 번 모두 유실되면 실패한다.
+     */
+    private static void retryIfErrorFrameLost(Check check) throws Exception {
+        AssertionError last = null;
+        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            try {
+                check.run();
+                return;
+            } catch (AssertionError e) {
+                if (e.getMessage() == null || !e.getMessage().contains(LOST_ERROR_FRAME)) {
+                    throw e;
+                }
+                last = e;
+                System.err.println(
+                        "[StompDestinationIntegrationTest] ERROR 프레임 유실, 다시 시도 "
+                                + attempt
+                                + "/"
+                                + ATTEMPTS
+                                + ": "
+                                + e.getMessage());
+            }
+        }
+        throw last;
+    }
 
     @LocalServerPort int port;
     @Autowired MockMvc mvc;
@@ -86,7 +125,7 @@ class StompDestinationIntegrationTest {
     }
 
     private static void assertError(Frame frame, String code) {
-        assertThat(frame).isNotNull();
+        assertThat(frame).as(LOST_ERROR_FRAME).isNotNull();
         assertThat(frame.command()).isEqualTo("ERROR");
         assertThat(frame.header("message")).isEqualTo(code);
     }
@@ -135,16 +174,23 @@ class StompDestinationIntegrationTest {
         Member outsider = member();
         GameSession game = game(a, b);
 
-        try (RawStompClient client = connected(outsider)) {
-            client.sendRaw(RawStompClient.subscribe("/topic/games/" + game.gameId()));
-            assertError(client.next(), "NOT_GAME_PLAYER");
-            assertThat(client.awaitClose(RawStompClient.WAIT)).isNotNull();
-        }
-        try (RawStompClient client = connected(a)) {
-            client.sendRaw(
-                    RawStompClient.subscribe("/topic/games/00000000-0000-4000-8000-000000000000"));
-            assertError(client.next(), "GAME_NOT_FOUND");
-        }
+        retryIfErrorFrameLost(
+                () -> {
+                    try (RawStompClient client = connected(outsider)) {
+                        client.sendRaw(RawStompClient.subscribe("/topic/games/" + game.gameId()));
+                        assertError(client.next(), "NOT_GAME_PLAYER");
+                        assertThat(client.awaitClose(RawStompClient.WAIT)).isNotNull();
+                    }
+                });
+        retryIfErrorFrameLost(
+                () -> {
+                    try (RawStompClient client = connected(a)) {
+                        client.sendRaw(
+                                RawStompClient.subscribe(
+                                        "/topic/games/00000000-0000-4000-8000-000000000000"));
+                        assertError(client.next(), "GAME_NOT_FOUND");
+                    }
+                });
     }
 
     static Stream<String> 거절되는_구독_주소() {
@@ -183,16 +229,22 @@ class StompDestinationIntegrationTest {
                         .replace("{ID}", game.gameId().toUpperCase())
                         .replace("{a}", String.valueOf(a.id()));
 
-        try (RawStompClient client = connected(a)) {
-            client.sendRaw(RawStompClient.subscribe(destination));
+        retryIfErrorFrameLost(
+                () -> {
+                    try (RawStompClient client = connected(a)) {
+                        client.sendRaw(RawStompClient.subscribe(destination));
 
-            Frame frame = client.next();
-            assertThat(frame)
-                    .as("ERROR 프레임이 오지 않았다: 구독 주소=%s, 연결 열림=%s", destination, client.isOpen())
-                    .isNotNull();
-            assertError(frame, "FORBIDDEN");
-            assertThat(client.awaitClose(RawStompClient.WAIT)).isNotNull();
-        }
+                        Frame frame = client.next();
+                        assertThat(frame)
+                                .as(
+                                        LOST_ERROR_FRAME + ": 구독 주소=%s, 연결 열림=%s",
+                                        destination,
+                                        client.isOpen())
+                                .isNotNull();
+                        assertError(frame, "FORBIDDEN");
+                        assertThat(client.awaitClose(RawStompClient.WAIT)).isNotNull();
+                    }
+                });
     }
 
     static Stream<String> 거절되는_전송_주소() {
@@ -204,11 +256,25 @@ class StompDestinationIntegrationTest {
                 "/user/queue/errors",
                 "/app",
                 "/app/",
+                "/app/anything",
                 "/APP/x",
                 "/app//x",
                 "/app/../x",
                 "/app/x y",
                 "/application/x",
+                // 대전 요청은 /app/games/{소문자 UUID}/(throw|move|emote) 세 모양만 열려 있다.
+                "/app/games/{id}",
+                "/app/games/{id}/",
+                "/app/games/{id}/other",
+                "/app/games/{id}/throw/",
+                "/app/games/{id}/throw/x",
+                "/app/games/{id}/THROW",
+                "/app/games/{ID}/throw",
+                "/app/games/not-a-uuid/throw",
+                "/app/games//throw",
+                "/app/games/../throw",
+                "/app/games/*/throw",
+                "/app/games/{id}/throw?x=1",
                 "/ws");
     }
 
@@ -218,30 +284,40 @@ class StompDestinationIntegrationTest {
         GameSession game = game(a, b);
         String topic = "/topic/games/" + game.gameId();
         String destination =
-                template.replace("{id}", game.gameId()).replace("{b}", String.valueOf(b.id()));
+                template.replace("{id}", game.gameId())
+                        .replace("{ID}", game.gameId().toUpperCase())
+                        .replace("{b}", String.valueOf(b.id()));
 
-        try (RawStompClient listener = connected(a);
-                RawStompClient sender = connected(b)) {
-            listener.sendRaw(RawStompClient.subscribe(topic));
-            // 구독이 자리 잡은 것을 서버가 보내 본 방송으로 확인한다.
-            assertThat(awaitMessage(listener, () -> template().convertAndSend(topic, "준비")))
-                    .isNotNull();
-            drain(listener);
+        retryIfErrorFrameLost(
+                () -> {
+                    try (RawStompClient listener = connected(a);
+                            RawStompClient sender = connected(b)) {
+                        listener.sendRaw(RawStompClient.subscribe(topic));
+                        // 구독이 자리 잡은 것을 서버가 보내 본 방송으로 확인한다.
+                        assertThat(
+                                        awaitMessage(
+                                                listener,
+                                                () -> template().convertAndSend(topic, "준비")))
+                                .isNotNull();
+                        drain(listener);
 
-            sender.sendRaw(RawStompClient.send(destination, "가짜 이벤트"));
+                        sender.sendRaw(RawStompClient.send(destination, "가짜 이벤트"));
 
-            assertError(sender.next(), "FORBIDDEN");
-            assertThat(listener.nextWithin(QUIET)).isNull();
-        }
+                        assertError(sender.next(), "FORBIDDEN");
+                        assertThat(listener.nextWithin(QUIET)).isNull();
+                    }
+                });
     }
 
-    @Test
-    void 앱_주소로의_전송은_인증된_연결에서_거절되지_않는다() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"throw", "move", "emote"})
+    void 대전_요청_주소로의_전송은_인증된_연결에서_ERROR_없이_통과한다(String action) throws Exception {
+        GameSession game = game(a, b);
 
         try (RawStompClient client = connected(a)) {
-            client.sendRaw(RawStompClient.send("/app/anything", "hi"));
+            // 본문이 틀려서 처리기가 거절하지만, 그것은 개인 오류 길로 가는 일이고 ERROR 프레임도 연결 종료도 없다.
+            client.sendRaw(RawStompClient.send("/app/games/" + game.gameId() + "/" + action, "{}"));
 
-            // 아직 처리기가 없어 아무 일도 일어나지 않을 뿐, ERROR도 없고 연결도 유지된다.
             assertThat(client.nextWithin(QUIET)).isNull();
             assertThat(client.isOpen()).isTrue();
         }

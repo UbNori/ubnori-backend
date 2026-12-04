@@ -4,6 +4,7 @@ import com.ubnori.auth.AuthErrorCode;
 import com.ubnori.auth.mfa.MfaErrorCode;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.global.exception.ErrorCode;
+import com.ubnori.user.AccountStatus;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -70,6 +71,14 @@ public final class AccountAccess implements AuthorizationManager<RequestAuthoriz
             return Optional.of(CommonErrorCode.UNAUTHORIZED);
         }
         return activeDenial(AuthorityUtils.authorityListToSet(auth.getAuthorities()));
+    }
+
+    /**
+     * 계정 상태만 아는 곳(연결된 뒤 요청마다 DB에서 상태를 다시 읽는 실시간 처리기)이 쓰는 같은 판정. {@link
+     * #activeDenial(Authentication)}과 결과가 같다.
+     */
+    public static Optional<ErrorCode> activeDenialFor(AccountStatus status) {
+        return activeDenial(Set.of(AccountAuthorities.status(status)));
     }
 
     private static Optional<ErrorCode> activeDenial(Set<String> authorities) {
