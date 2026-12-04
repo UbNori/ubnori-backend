@@ -90,7 +90,9 @@ public class GameSessionService {
                 throw new BusinessException(GameErrorCode.GAME_STATE_STALE);
             }
             Game.Update update = action.apply(session.game(), seat);
-            GameSession next = session.advance(update.game());
+            GameSession next =
+                    session.next(
+                            update.game(), session.turnDeadline(), session.timeoutStreaks(), null);
             if (!store.saveIfLocked(next, token)) {
                 log.warn("잠금이 만료돼 게임 행동을 저장하지 않았다. gameId={} seq={}", gameId, expectedSeq);
                 throw new BusinessException(GameErrorCode.GAME_BUSY);

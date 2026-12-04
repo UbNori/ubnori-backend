@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ubnori.game.engine.Game;
+import com.ubnori.game.engine.GameEvent;
 import com.ubnori.game.engine.Piece;
 import com.ubnori.game.engine.PieceState;
 import com.ubnori.game.engine.RandomThrower;
@@ -12,6 +13,7 @@ import com.ubnori.game.engine.ThrowOdds;
 import com.ubnori.game.engine.Thrower;
 import com.ubnori.game.engine.Turn;
 import com.ubnori.game.engine.YutResult;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -33,7 +35,13 @@ class GameStateCodecTest {
             GameSession session = new GameSession(ID, List.of(10L, 20L), 0, Game.start(0));
             for (int step = 0; !session.game().isOver(); step += 1) {
                 assertThat(step).as("seed %d의 게임이 끝나지 않는다", seed).isLessThan(5_000);
-                session = session.advance(playAny(session.game(), thrower, random));
+                Game next = playAny(session.game(), thrower, random);
+                session =
+                        session.next(
+                                next,
+                                next.isOver() ? null : Instant.ofEpochMilli(1_000L * (step + 1)),
+                                List.of(step % 3, (step / 3) % 3),
+                                next.isOver() ? GameEvent.GameOver.Reason.COMPLETED : null);
 
                 assertThat(codec.decode(codec.encode(session))).isEqualTo(session);
                 checked += 1;
@@ -73,21 +81,48 @@ class GameStateCodecTest {
     }
 
     @Test
+    void 마감과_연속_시간_초과와_끝난_이유가_그대로_복원된다() {
+        Game over = Game.start(0).forfeit(1, GameEvent.GameOver.Reason.IDLE_FORFEIT).game();
+        GameSession running =
+                new GameSession(
+                        ID,
+                        List.of(10L, 20L),
+                        4,
+                        Game.start(1),
+                        Instant.ofEpochMilli(1_700_000_020_123L),
+                        List.of(2, 0),
+                        null);
+        GameSession finished =
+                new GameSession(
+                        ID,
+                        List.of(10L, 20L),
+                        5,
+                        over,
+                        null,
+                        List.of(0, 1),
+                        GameEvent.GameOver.Reason.IDLE_FORFEIT);
+
+        assertThat(codec.decode(codec.encode(running))).isEqualTo(running);
+        assertThat(codec.decode(codec.encode(finished))).isEqualTo(finished);
+        assertThat(codec.encode(running)).contains("\"turnDeadlineMillis\":1700000020123");
+    }
+
+    @Test
     void 저장할_때는_형식_버전을_적는다() {
         GameSession session = new GameSession(ID, List.of(10L, 20L), 0, Game.start(1));
 
-        assertThat(codec.encode(session)).contains("\"version\":1");
+        assertThat(codec.encode(session)).contains("\"version\":2");
     }
 
     @Test
     void 모르는_형식_버전은_읽지_않는다() {
         String newer =
                 codec.encode(new GameSession(ID, List.of(10L, 20L), 0, Game.start(0)))
-                        .replace("\"version\":1", "\"version\":2");
+                        .replace("\"version\":2", "\"version\":3");
 
         assertThatThrownBy(() -> codec.decode(newer))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("2");
+                .hasMessageContaining("3");
     }
 
     @Test
