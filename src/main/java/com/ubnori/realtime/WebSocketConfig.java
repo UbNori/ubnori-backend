@@ -67,6 +67,8 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
+        // 방송을 낸 순서대로 클라이언트에 나가게 한다(기본은 여러 스레드가 보내 순서가 바뀔 수 있다).
+        registry.setPreservePublishOrder(true);
         long heartbeat = properties.heartbeat().toMillis();
         registry.enableSimpleBroker("/topic", "/queue")
                 .setHeartbeatValue(new long[] {heartbeat, heartbeat})

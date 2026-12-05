@@ -13,6 +13,8 @@ import com.ubnori.game.state.GameSeeder;
 import com.ubnori.game.state.GameSeederConfig;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
+import com.ubnori.game.state.TestClock;
+import com.ubnori.game.state.TestClockConfig;
 import com.ubnori.realtime.RawStompClient.Frame;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.Role;
@@ -49,7 +51,12 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>각 테스트는 새 판을 만든다. 회원은 가입이 느려 한 번만 만든다(a·b는 참가자, c는 참가자가 아닌 사람).
  */
 @ExtendWith(OutputCaptureExtension.class)
-@Import({TestcontainersConfiguration.class, ScriptedThrower.Config.class, GameSeederConfig.class})
+@Import({
+    TestcontainersConfiguration.class,
+    ScriptedThrower.Config.class,
+    GameSeederConfig.class,
+    TestClockConfig.class
+})
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
@@ -71,6 +78,7 @@ class GameEventIntegrationTest {
     @Autowired GameSessionService games;
     @Autowired GameSeeder seeder;
     @Autowired ScriptedThrower thrower;
+    @Autowired TestClock clock;
     @Autowired SimpMessagingTemplate template;
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -246,7 +254,11 @@ class GameEventIntegrationTest {
         String thrown =
                 "{\"type\":\"ACTION\",\"gameId\":\""
                         + id
-                        + "\",\"seq\":1,\"events\":[{\"type\":\"THROWN\",\"seat\":0,"
+                        + "\",\"seq\":1,\"deadline\":"
+                        + (clock.millis() + 20_000)
+                        + ",\"serverTime\":"
+                        + clock.millis()
+                        + ",\"auto\":false,\"events\":[{\"type\":\"THROWN\",\"seat\":0,"
                         + "\"result\":\"DO\",\"turn\":{\"pending\":[\"DO\"],\"throwsLeft\":0,"
                         + "\"bonusThrows\":0}}]}";
         assertThat(room.message(0).body()).isEqualTo(thrown);
@@ -257,7 +269,11 @@ class GameEventIntegrationTest {
         String moved =
                 "{\"type\":\"ACTION\",\"gameId\":\""
                         + id
-                        + "\",\"seq\":2,\"events\":[{\"type\":\"MOVED\",\"seat\":0,"
+                        + "\",\"seq\":2,\"deadline\":"
+                        + (clock.millis() + 20_000)
+                        + ",\"serverTime\":"
+                        + clock.millis()
+                        + ",\"auto\":false,\"events\":[{\"type\":\"MOVED\",\"seat\":0,"
                         + "\"step\":{\"pieceIds\":[0],\"result\":\"DO\",\"from\":0,\"path\":[1],"
                         + "\"to\":1,\"finished\":false,\"returnedToWaiting\":false,"
                         + "\"stackedWith\":[]},\"turn\":{\"pending\":[],\"throwsLeft\":0,"

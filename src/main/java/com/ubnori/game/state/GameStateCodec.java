@@ -1,11 +1,13 @@
 package com.ubnori.game.state;
 
 import com.ubnori.game.engine.Game;
+import com.ubnori.game.engine.GameEvent;
 import com.ubnori.game.engine.Piece;
 import com.ubnori.game.engine.PieceState;
 import com.ubnori.game.engine.Side;
 import com.ubnori.game.engine.Turn;
 import com.ubnori.game.engine.YutResult;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -24,7 +26,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class GameStateCodec {
 
-    static final int FORMAT_VERSION = 1;
+    static final int FORMAT_VERSION = 2;
+
+    /** 버전 1은 마감·연속 시간 초과·끝난 이유가 없다. 읽으면 마감 없음, 연속 0, 끝난 이유 없음으로 본다. */
+    private static final int OLDEST_READABLE_VERSION = 1;
 
     /** API 응답용 JSON 설정(spring.jackson)을 바꿔도 저장 형식이 따라 바뀌지 않게, 앱 공용 설정을 쓰지 않는다. */
     private final ObjectMapper objectMapper = JsonMapper.builder().build();
@@ -35,7 +40,7 @@ class GameStateCodec {
 
     GameSession decode(String json) {
         Stored stored = objectMapper.readValue(json, Stored.class);
-        if (stored.version() != FORMAT_VERSION) {
+        if (stored.version() < OLDEST_READABLE_VERSION || stored.version() > FORMAT_VERSION) {
             throw new IllegalStateException("읽을 수 없는 게임 저장 형식이다: " + stored.version());
         }
         return stored.toSession();
@@ -50,7 +55,10 @@ class GameStateCodec {
             int currentSeat,
             Integer winnerSeat,
             StoredTurn turn,
-            List<List<StoredPiece>> sides) {
+            List<List<StoredPiece>> sides,
+            Long turnDeadlineMillis,
+            List<Integer> timeoutStreaks,
+            String endReason) {
 
         static Stored from(GameSession session) {
             Game game = session.game();
@@ -69,7 +77,10 @@ class GameStateCodec {
                                             side.pieces().stream()
                                                     .map(p -> new StoredPiece(p.state(), p.trail()))
                                                     .toList())
-                            .toList());
+                            .toList(),
+                    session.turnDeadline() == null ? null : session.turnDeadline().toEpochMilli(),
+                    session.timeoutStreaks(),
+                    session.endReason() == null ? null : session.endReason().name());
         }
 
         GameSession toSession() {
@@ -79,7 +90,14 @@ class GameStateCodec {
                             currentSeat,
                             new Turn(turn.pending(), turn.throwsLeft(), turn.bonusThrows()),
                             winnerSeat);
-            return new GameSession(gameId, playerIds, seq, game);
+            return new GameSession(
+                    gameId,
+                    playerIds,
+                    seq,
+                    game,
+                    turnDeadlineMillis == null ? null : Instant.ofEpochMilli(turnDeadlineMillis),
+                    timeoutStreaks == null ? List.of(0, 0) : timeoutStreaks,
+                    endReason == null ? null : GameEvent.GameOver.Reason.valueOf(endReason));
         }
 
         private static Side toSide(List<StoredPiece> stored) {
