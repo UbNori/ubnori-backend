@@ -530,6 +530,79 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - 중계는 서버 한 대 안의 기본 중계기다. 서버가 여러 대일 때의 중계는 #37.
 - 연결 도중 계정이 정지돼도 연결을 끊지 않는다(#33).
 
+## 빠른 대전 매칭
+
+설계는 `docs/superpowers/specs/2026-12-05-match-queue-design.md`, 코드는 `match`(`MatchService`·`MatchQueue`·`MatchPlanner`·`MatchScanner`·`MatchController`)와 `realtime`(`MatchBroadcaster`·`MatchConnectionTracker`), 그리고 `game.state.ActiveGames`.
+
+**짝짓기 규칙**
+
+- 줄에 선 사람 중 **오래 기다린 사람부터** 차례로 상대를 찾는다. 상대는 아직 짝이 없는 다른 사람 중 **다른 학교**이고 MMR 차이가 그 사람의 허용 범위 안인 사람이다(경계 포함). 여럿이면 MMR이 가까운 사람 → 오래 기다린 사람 → 회원 번호가 작은 사람.
+- 허용 범위 = `min(max-range, initial-range + (기다린 시간 ÷ range-step-interval, 내림) × range-step)`. 기본값이면 처음 100이고 10초마다 50씩 넓어져 80초 뒤 500에서 멈춘다. 같은 학교끼리 짝을 지으려면 `allow-same-school=true`.
+- 짝이 지어지면 **준비 확인 없이 바로** 판이 만들어지고(`GameSessionService.create`), 자리 순서와 선공은 무작위다. 줄은 판이 만들어질 때 두 사람 모두에게서 한꺼번에 빠진다. 판을 만들다 실패하면 두 사람은 **원래 선 시각 그대로** 줄에 돌아온다.
+- 모든 서버가 `scan-interval`(1초)마다 줄을 훑고(리더 없음), 줄에 선 직후에도 한 번 훑는다. 같은 사람이 두 판에 들어가지 않는 것은 Redis 스크립트 하나(`claim`: 두 사람이 모두 줄에 있을 때만 둘 다 가져간다)가 지킨다.
+
+**API** (ACTIVE 회원, 응답은 공통 형식)
+
+| 요청 | 하는 일 |
+| --- | --- |
+| `POST /api/matches/queue` | 줄에 선다. 이미 서 있으면 그대로(처음 선 시각이 이어진다). 이미 진행 중인 판이 있으면 409 `MATCH_ALREADY_IN_GAME`(끝난 판은 상관없다). 서자마자 짝이 맞으면 응답이 이미 `MATCHED`다 |
+| `DELETE /api/matches/queue` | 줄에서 나온다. 줄에 없어도 오류가 아니다. **응답이 `MATCHED`면 취소가 늦어 이미 판이 만들어진 것**이다 |
+| `GET /api/matches/queue` | 지금 상태 |
+
+```json
+{"status":"WAITING","waitedSeconds":12}
+{"status":"MATCHED","waitedSeconds":0,"match":{"gameId":"…","mySeat":0,"opponent":{…}}}
+{"status":"NONE","waitedSeconds":0}
+```
+
+상태 응답의 `match`에는 선공(`firstSeat`)이 없다. 판이 진행된 뒤에는 알 수 없고 첫 상태는 `SNAPSHOT`이 준다. 선공은 `MATCH_FOUND`에만 있다.
+
+**`MATCH_FOUND`** (`/user/queue/match`, 그 사람의 연결에만. `MatchMessagesTest`가 글자 그대로 고정한다)
+
+```json
+{"type":"MATCH_FOUND","gameId":"…","mySeat":0,"firstSeat":1,
+ "opponent":{"nickname":"…","university":{"id":3,"name":"…","shortName":"…","primaryColor":"#…"},
+             "mascot":{"name":"…","imageUrl":"…","pieceSpriteUrl":"…"}}}
+```
+
+학교에 마스코트가 아직 없으면 `mascot`은 `null`이다.
+
+**클라이언트 순서 (중요)**
+
+1. STOMP 연결 → `/user/queue/match` 구독(그리고 `errors`·`snapshot`) → **그다음** `POST /api/matches/queue`. 구독하기 전에 짝이 지어지면 `MATCH_FOUND`를 놓친다.
+2. `MATCH_FOUND`가 오면 그 `gameId`로 `/topic/games/{id}`를 구독하고 `sync`한다([턴 타이머·이탈·재접속](#턴-타이머이탈재접속)의 순서).
+3. 놓쳤을 수 있으니 기다리는 동안 몇 초마다 `GET`으로 확인한다. `MATCHED`면 같은 `gameId`가 들어 있다.
+4. 줄에 선 채로 연결이 끊기면 서버가 줄에서 뺀다. 다시 연결하면 `POST`부터 다시 한다(`GET`이 `NONE`이면 줄에 없는 것이다).
+
+**유령 방지**
+
+줄 항목은 `queue-ttl`(30초) 뒤 사라지고, **그 회원의 연결을 들고 있는 서버**가 `refresh`(10초)마다 늘려 준다. 연결이 없으면(브라우저를 닫음·서버가 죽음) 늘려 주는 곳이 없어 항목이 저절로 사라진다. 회원의 마지막 연결이 끊기면 바로 뺀다. 줄에 없는 항목은 늘리기가 되살리지 않는다.
+
+**설정 (`ubnori.match.*`)**
+
+| 이름 | 기본 | 뜻 |
+| --- | --- | --- |
+| `initial-range` | 100 | 줄에 서자마자 허용하는 MMR 차이 |
+| `range-step` | 50 | 한 단계마다 넓어지는 MMR 차이 |
+| `range-step-interval` | 10s | 한 단계가 지나는 기다림 |
+| `max-range` | 500 | 허용 MMR 차이의 상한(`initial-range` 이상) |
+| `allow-same-school` | false | 같은 학교끼리도 짝을 짓는지 |
+| `queue-ttl` | 30s | 줄 항목의 유효 시간 |
+| `refresh` | 10s | 연결을 들고 있는 서버가 항목을 늘리는 주기(`queue-ttl`보다 짧아야 한다) |
+| `scan-interval` | 1s | 줄을 훑는 주기 |
+| `scan-limit` | 500 | 한 번에 읽는 최대 인원(2 이상) |
+
+잘못된 값이면 서버가 뜨지 않는다.
+
+**알아 둘 점**
+
+- **Redis Cluster는 지원하지 않는다.** 줄 키와 항목 키를 한 스크립트에서 함께 쓰고 항목 키를 이름을 이어 붙여 읽는다.
+- **서버가 여러 대일 때 개인 메시지**(`MATCH_FOUND`)는 아직 서버 사이에 이어지지 않는다(#37). 짝을 지은 서버가 그 회원의 연결을 들고 있을 때만 바로 도착하고, 아니면 `GET`으로 확인해야 한다.
+- 같은 회원이 서버 두 대에 연결을 나눠 들고 한쪽만 닫으면, 닫힌 서버가 줄에서 빼 버릴 수 있다(남은 연결이 `GET`이 `NONE`인 것을 보고 다시 서면 된다).
+- 짝을 가져간 뒤(`claim`)와 판이 만들어지기 전 사이에 서버가 죽으면 두 사람은 줄에서 사라진다. 클라이언트가 `GET`으로 `NONE`을 보고 다시 서면 된다.
+- 줄은 오래 기다린 앞쪽 `scan-limit`명만 읽는다. 지금 규모에서는 충분하다.
+- MMR은 줄에 설 때의 값이다. 승패에 따른 MMR 갱신은 #31.
+
 ## 패키지 구조
 
 도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `realtime`(웹소켓 연결·인증), `match`, `ranking`, `admin`, 공통은 `global`.
