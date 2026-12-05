@@ -112,6 +112,10 @@ class MatchServiceTest {
     }
 
     private MatchService service() {
+        return service(fixed);
+    }
+
+    private MatchService service(RandomGenerator random) {
         return new MatchService(
                 queue,
                 properties,
@@ -126,7 +130,7 @@ class MatchServiceTest {
                     }
                 },
                 clock,
-                fixed);
+                random);
     }
 
     private Waiter stand(User user) {
@@ -190,6 +194,42 @@ class MatchServiceTest {
         assertThat(forB.match().opponent().nickname()).isEqualTo(a.getNickname());
         assertThat(forB.match().opponent().mascot()).isNotNull();
         assertThat(forB.match().opponent().mascot().name()).isEqualTo("가대 마스코트");
+    }
+
+    @Test
+    void 난수가_뒤집으라고_하면_자리가_바뀌고_선공도_난수를_따른다() {
+        RandomGenerator flip =
+                new RandomGenerator() {
+                    @Override
+                    public long nextLong() {
+                        return 0;
+                    }
+
+                    @Override
+                    public boolean nextBoolean() {
+                        return true;
+                    }
+
+                    @Override
+                    public int nextInt(int bound) {
+                        return 0;
+                    }
+                };
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+
+        service(flip).matchOnce();
+
+        MatchFoundEvent forA =
+                found().stream().filter(e -> e.userId() == a.getId()).findFirst().orElseThrow();
+        MatchFoundEvent forB =
+                found().stream().filter(e -> e.userId() == b.getId()).findFirst().orElseThrow();
+        // 줄에서 먼저 처리되는 쪽이 a이고, 뒤집으면 a가 1번 자리, b가 0번 자리다.
+        assertThat(forA.match().mySeat()).isEqualTo(1);
+        assertThat(forB.match().mySeat()).isZero();
+        assertThat(forA.firstSeat()).isZero();
     }
 
     @Test
