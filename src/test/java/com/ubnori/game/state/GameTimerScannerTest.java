@@ -72,7 +72,8 @@ class GameTimerScannerTest {
                     if (event instanceof GameActionApplied applied) {
                         published.add(applied);
                     }
-                });
+                },
+                new ActiveGames(redis, store, stateProperties));
     }
 
     private GameTimerScanner scanner(GameSessionService service) {

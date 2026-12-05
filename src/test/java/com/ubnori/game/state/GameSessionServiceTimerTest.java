@@ -74,7 +74,8 @@ class GameSessionServiceTimerTest {
                                         redis.hasKey(GameLock.key(applied.gameId())));
                                 published.add(applied);
                             }
-                        });
+                        },
+                        new ActiveGames(redis, store, stateProperties));
     }
 
     private String newGame() {
@@ -361,7 +362,8 @@ class GameSessionServiceTimerTest {
                         index,
                         event -> {
                             throw new IllegalStateException("방송 실패");
-                        });
+                        },
+                        new ActiveGames(redis, store, stateProperties));
         String id = throwing.create(List.of(ZERO, ONE), 0).gameId();
 
         GameSessionService.Applied applied = throwing.throwSticks(id, ZERO, 0);
