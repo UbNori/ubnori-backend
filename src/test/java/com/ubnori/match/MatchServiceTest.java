@@ -311,4 +311,130 @@ class MatchServiceTest {
         assertThat(activeGames.find(a.getId())).isPresent();
         assertThat(activeGames.find(b.getId())).isPresent();
     }
+
+    // ---- 서기·취소·상태 ----
+
+    @Test
+    void 줄에_서면_기다리는_중이고_두_번_눌러도_처음_선_시각이_이어진다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        MatchService service = service();
+
+        MatchStatus first = service.enqueue(a.getId());
+        clock.advance(Duration.ofSeconds(5));
+        MatchStatus second = service.enqueue(a.getId());
+
+        assertThat(first.status()).isEqualTo(MatchStatus.State.WAITING);
+        assertThat(second.status()).isEqualTo(MatchStatus.State.WAITING);
+        assertThat(second.waitedSeconds()).isEqualTo(5);
+        assertThat(queue.waiters(10)).hasSize(1);
+    }
+
+    @Test
+    void 두_번째로_선_사람이_짝이_맞으면_바로_MATCHED를_받는다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        MatchService service = service();
+
+        service.enqueue(a.getId());
+        MatchStatus second = service.enqueue(b.getId());
+
+        assertThat(second.status()).isEqualTo(MatchStatus.State.MATCHED);
+        assertThat(second.match().opponent().nickname()).isEqualTo(a.getNickname());
+        assertThat(service.status(a.getId()).status()).isEqualTo(MatchStatus.State.MATCHED);
+        assertThat(service.status(a.getId()).match().gameId()).isEqualTo(second.match().gameId());
+    }
+
+    @Test
+    void 판에_있는_회원은_줄에_설_수_없다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        MatchService service = service();
+        service.enqueue(a.getId());
+        service.enqueue(b.getId());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.enqueue(a.getId()))
+                .isInstanceOfSatisfying(
+                        com.ubnori.global.exception.BusinessException.class,
+                        e ->
+                                assertThat(e.getErrorCode())
+                                        .isEqualTo(MatchErrorCode.MATCH_ALREADY_IN_GAME));
+        assertThat(queue.find(a.getId())).isEmpty();
+    }
+
+    @Test
+    void 판_상태가_사라진_회원은_다시_설_수_있다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        MatchService service = service();
+        service.enqueue(a.getId());
+        String gameId = service.enqueue(b.getId()).match().gameId();
+        redis.delete("game:{" + gameId + "}:state");
+
+        assertThat(service.status(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+        assertThat(service.enqueue(a.getId()).status()).isEqualTo(MatchStatus.State.WAITING);
+    }
+
+    @Test
+    void 줄에_선_직후_짝을_찾다_실패해도_서기는_성공한다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        MatchQueue failing = org.mockito.Mockito.spy(queue);
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis down"))
+                .when(failing)
+                .waiters(anyInt());
+        MatchService service =
+                new MatchService(
+                        failing,
+                        properties,
+                        games,
+                        activeGames,
+                        users,
+                        mascots,
+                        published::add,
+                        clock,
+                        fixed);
+
+        assertThat(service.enqueue(a.getId()).status()).isEqualTo(MatchStatus.State.WAITING);
+    }
+
+    @Test
+    void 취소하면_NONE이고_줄에_없어도_오류가_아니다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        MatchService service = service();
+        service.enqueue(a.getId());
+
+        assertThat(service.cancel(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+        assertThat(service.cancel(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+        assertThat(queue.find(a.getId())).isEmpty();
+    }
+
+    @Test
+    void 짝이_지어진_뒤의_취소는_MATCHED를_돌려준다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        MatchService service = service();
+        service.enqueue(a.getId());
+        service.enqueue(b.getId());
+
+        assertThat(service.cancel(a.getId()).status()).isEqualTo(MatchStatus.State.MATCHED);
+    }
+
+    @Test
+    void 줄에_없는_회원의_상태는_NONE() {
+        User a = fixtures.member("a", schoolA, 1000);
+
+        assertThat(service().status(a.getId())).isEqualTo(MatchStatus.none());
+    }
+
+    @Test
+    void 연결이_끊기면_줄에서_빠지고_유효_시간_갱신은_빠진_항목을_되살리지_않는다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        MatchService service = service();
+        service.enqueue(a.getId());
+
+        service.disconnected(a.getId());
+        service.keepAlive(a.getId());
+
+        assertThat(queue.find(a.getId())).isEmpty();
+        assertThat(service.status(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+    }
 }

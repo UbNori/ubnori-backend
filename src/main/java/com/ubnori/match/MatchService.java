@@ -3,6 +3,7 @@ package com.ubnori.match;
 import com.ubnori.game.state.ActiveGames;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
+import com.ubnori.global.exception.BusinessException;
 import com.ubnori.university.Mascot;
 import com.ubnori.university.MascotRepository;
 import com.ubnori.university.University;
@@ -10,6 +11,7 @@ import com.ubnori.university.dto.MascotResponse;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -159,5 +161,72 @@ public class MatchService {
                                 school.getShortName(),
                                 school.getPrimaryColor()),
                 mascot == null ? null : MascotResponse.from(mascot));
+    }
+
+    /**
+     * 줄에 선다. 이미 서 있으면 아무것도 바꾸지 않고 지금 상태를 돌려준다. 이어서 짝을 한 번 찾아 보되, 그 실패가 요청을 실패시키지는 않는다(검사기가 곧 다시
+     * 찾는다).
+     *
+     * @throws BusinessException 이미 진행 중인 판이 있을 때({@link MatchErrorCode#MATCH_ALREADY_IN_GAME})
+     */
+    public MatchStatus enqueue(long userId) {
+        if (activeGames.find(userId).isPresent()) {
+            throw new BusinessException(MatchErrorCode.MATCH_ALREADY_IN_GAME);
+        }
+        User user = loadUsers(List.of(userId)).get(userId);
+        if (user.getUniversity() == null) {
+            throw new IllegalStateException("학교가 없는 회원은 줄에 설 수 없다: " + userId);
+        }
+        queue.enqueue(
+                new Waiter(userId, user.getUniversity().getId(), user.getMmr(), clock.instant()));
+        try {
+            matchOnce();
+        } catch (RuntimeException e) {
+            log.warn("줄에 선 직후 짝을 찾지 못했다. 검사기가 다시 찾는다: user={}", userId, e);
+        }
+        return status(userId);
+    }
+
+    /** 줄에서 나온다. 나온 뒤의 상태를 돌려주므로, 이미 짝이 지어졌다면 {@code MATCHED}다. */
+    public MatchStatus cancel(long userId) {
+        queue.leave(userId);
+        return status(userId);
+    }
+
+    public MatchStatus status(long userId) {
+        var gameId = activeGames.find(userId);
+        if (gameId.isPresent()) {
+            try {
+                GameSession session = games.get(gameId.get(), userId);
+                return MatchStatus.matched(viewOf(userId, session));
+            } catch (BusinessException e) {
+                // 조회하는 사이 판이 사라졌다. 줄에 있는지 아래에서 본다.
+            }
+        }
+        return queue.find(userId)
+                .map(w -> MatchStatus.waiting(waitedSeconds(w)))
+                .orElseGet(MatchStatus::none);
+    }
+
+    /** 연결을 들고 있는 서버가 주기로 부른다. 줄에 있는 항목만 유효 시간을 늘리고 없으면 되살리지 않는다. */
+    public void keepAlive(long userId) {
+        queue.refresh(userId);
+    }
+
+    /** 이 회원의 마지막 연결이 끊겼다. 줄에서 뺀다. */
+    public void disconnected(long userId) {
+        queue.leave(userId);
+    }
+
+    private long waitedSeconds(Waiter waiter) {
+        return Math.max(0, Duration.between(waiter.since(), clock.instant()).toSeconds());
+    }
+
+    private MatchView viewOf(long me, GameSession session) {
+        int seat = session.seatOf(me).orElseThrow();
+        long other = session.playerIds().get(1 - seat);
+        Map<Long, User> byId = loadUsers(List.of(other));
+        return new MatchView(
+                session.gameId(), seat, opponentOf(byId.get(other), loadMascots(byId)));
     }
 }
