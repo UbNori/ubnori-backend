@@ -57,6 +57,15 @@ class GameSessionServiceTest {
     @Autowired StringRedisTemplate redis;
 
     @Test
+    void 게임을_만들면_두_회원_모두_그_판에_있다고_기록된다() {
+        GameSession created = autowired.create(List.of(ZERO, ONE), 0);
+
+        ActiveGames active = new ActiveGames(redis, store, properties);
+        assertThat(active.find(ZERO)).contains(created.gameId());
+        assertThat(active.find(ONE)).contains(created.gameId());
+    }
+
+    @Test
     void 새_게임은_상태_번호_0으로_저장되고_참가자가_읽는다() {
         GameSession created = autowired.create(List.of(ZERO, ONE), 1);
 
@@ -459,7 +468,8 @@ class GameSessionServiceTest {
                 presenceProperties,
                 new GamePresence(redis, s, properties, presenceProperties, clock),
                 index,
-                event -> {});
+                event -> {},
+                new ActiveGames(redis, s, properties));
     }
 
     private GameSessionService serviceThrowing(YutResult... results) {

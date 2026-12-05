@@ -50,6 +50,7 @@ public class GameSessionService {
     private final GamePresence presence;
     private final DeadlineIndex index;
     private final ApplicationEventPublisher events;
+    private final ActiveGames activeGames;
 
     GameSessionService(
             GameStateStore store,
@@ -60,7 +61,8 @@ public class GameSessionService {
             GamePresenceProperties presenceProperties,
             GamePresence presence,
             DeadlineIndex index,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events,
+            ActiveGames activeGames) {
         this.store = store;
         this.lock = lock;
         this.thrower = thrower;
@@ -70,6 +72,7 @@ public class GameSessionService {
         this.presence = presence;
         this.index = index;
         this.events = events;
+        this.activeGames = activeGames;
     }
 
     /**
@@ -93,6 +96,7 @@ public class GameSessionService {
         if (!store.create(session, now.plus(presenceProperties.grace()))) {
             throw new IllegalStateException("이미 있는 게임 번호다: " + session.gameId());
         }
+        activeGames.set(session.gameId(), playerIds);
         return session;
     }
 
