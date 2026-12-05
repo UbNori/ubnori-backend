@@ -31,6 +31,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class MatchService {
 
+    /** 취소가 판이 만들어지기를 기다리는 최대 시간. */
+    private static final Duration PAIRING_WAIT = Duration.ofSeconds(2);
+
     private final MatchQueue queue;
     private final MatchProperties properties;
     private final GameSessionService games;
@@ -110,10 +113,12 @@ public class MatchService {
             }
         } catch (RuntimeException e) {
             log.warn("판을 만들지 못해 두 사람을 줄에 되돌린다: {}, {}", a.userId(), b.userId(), e);
+            queue.clearPending(a.userId(), b.userId());
             queue.restore(a);
             queue.restore(b);
             return false;
         }
+        finishPair(a, b);
         for (MatchFoundEvent event : found) {
             try {
                 events.publishEvent(event);
@@ -123,6 +128,20 @@ public class MatchService {
             }
         }
         return true;
+    }
+
+    /**
+     * 판이 만들어졌다. 판을 만드는 사이 들어온 서기 요청이 되살린 항목이 있으면 지우고(그 사람은 이제 판에 있다), "짝 확정 중" 표식을 끝낸다. 정리가 실패해도 판은
+     * 이미 있으므로 경고만 남긴다(표식은 유효 시간이 지나면 저절로 사라진다).
+     */
+    private void finishPair(Waiter a, Waiter b) {
+        try {
+            queue.leave(a.userId());
+            queue.leave(b.userId());
+            queue.clearPending(a.userId(), b.userId());
+        } catch (RuntimeException e) {
+            log.warn("짝 확정 뒤 정리에 실패했다: {}, {}", a.userId(), b.userId(), e);
+        }
     }
 
     private Map<Long, User> loadUsers(List<Long> ids) {
@@ -178,7 +197,12 @@ public class MatchService {
             throw new IllegalStateException("학교가 없는 회원은 줄에 설 수 없다: " + userId);
         }
         queue.enqueue(
-                new Waiter(userId, user.getUniversity().getId(), user.getMmr(), clock.instant()));
+                        new Waiter(
+                                userId,
+                                user.getUniversity().getId(),
+                                user.getMmr(),
+                                clock.instant()))
+                .orElseThrow(() -> new BusinessException(MatchErrorCode.MATCH_ALREADY_IN_GAME));
         try {
             matchOnce();
         } catch (RuntimeException e) {
@@ -190,7 +214,24 @@ public class MatchService {
     /** 줄에서 나온다. 나온 뒤의 상태를 돌려주므로, 이미 짝이 지어졌다면 {@code MATCHED}다. */
     public MatchStatus cancel(long userId) {
         queue.leave(userId);
+        awaitPairing(userId);
         return status(userId);
+    }
+
+    /**
+     * 짝이 막 확정돼 판을 만드는 중이면 끝날 때까지 잠깐 기다린다. 그래야 취소가 늦었다면 {@code MATCHED}로 알 수 있다(그냥 {@code NONE}을
+     * 돌려주면 취소했다고 믿은 사람에게 곧 판이 만들어진다).
+     */
+    private void awaitPairing(long userId) {
+        long deadline = System.nanoTime() + PAIRING_WAIT.toNanos();
+        while (queue.isPending(userId) && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     public MatchStatus status(long userId) {
@@ -202,6 +243,9 @@ public class MatchService {
             } catch (BusinessException e) {
                 // 조회하는 사이 판이 사라졌다. 줄에 있는지 아래에서 본다.
             }
+        }
+        if (queue.isPending(userId)) {
+            return MatchStatus.waiting(0); // 짝이 확정돼 판을 만드는 중이다.
         }
         return queue.find(userId)
                 .map(w -> MatchStatus.waiting(waitedSeconds(w)))

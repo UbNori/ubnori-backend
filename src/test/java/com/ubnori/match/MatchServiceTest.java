@@ -135,11 +135,12 @@ class MatchServiceTest {
 
     private Waiter stand(User user) {
         return queue.enqueue(
-                new Waiter(
-                        user.getId(),
-                        user.getUniversity().getId(),
-                        user.getMmr(),
-                        clock.instant()));
+                        new Waiter(
+                                user.getId(),
+                                user.getUniversity().getId(),
+                                user.getMmr(),
+                                clock.instant()))
+                .orElseThrow();
     }
 
     private List<MatchFoundEvent> found() {
@@ -476,5 +477,128 @@ class MatchServiceTest {
 
         assertThat(queue.find(a.getId())).isEmpty();
         assertThat(service.status(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+    }
+
+    // ---- 리뷰에서 찾은 경쟁 ----
+
+    @Test
+    void 늦게_도착한_서기_요청은_그사이_판이_된_사람을_줄에_되살리지_못한다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        MatchService matcher = service();
+        stand(a);
+        stand(b);
+        MatchQueue lateQueue = org.mockito.Mockito.spy(queue);
+        org.mockito.Mockito.doAnswer(
+                        invocation -> {
+                            matcher.matchOnce(); // 서기 요청이 처리되는 사이 검사기가 먼저 짝을 짓는다.
+                            return invocation.callRealMethod();
+                        })
+                .when(lateQueue)
+                .enqueue(org.mockito.ArgumentMatchers.argThat(w -> w.userId() == a.getId()));
+        MatchService late =
+                new MatchService(
+                        lateQueue,
+                        properties,
+                        games,
+                        activeGames,
+                        users,
+                        mascots,
+                        published::add,
+                        clock,
+                        fixed);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> late.enqueue(a.getId()))
+                .isInstanceOf(com.ubnori.global.exception.BusinessException.class);
+
+        assertThat(queue.find(a.getId())).isEmpty();
+        assertThat(found()).hasSize(2);
+    }
+
+    @Test
+    void 짝을_가져간_뒤_판이_만들어지기_전에_선_항목은_판이_만들어진_뒤_정리된다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+        GameSessionService slow = org.mockito.Mockito.spy(games);
+        org.mockito.Mockito.doAnswer(
+                        invocation -> {
+                            // 판을 만드는 사이 이 회원의 서기 요청이 들어온다(검사는 이미 지나갔다고 하자).
+                            queue.clearPending(a.getId());
+                            stand(a);
+                            return invocation.callRealMethod();
+                        })
+                .when(slow)
+                .create(anyList(), anyInt());
+        MatchService service =
+                new MatchService(
+                        queue,
+                        properties,
+                        slow,
+                        activeGames,
+                        users,
+                        mascots,
+                        published::add,
+                        clock,
+                        fixed);
+
+        service.matchOnce();
+
+        assertThat(queue.find(a.getId())).isEmpty();
+        assertThat(queue.find(b.getId())).isEmpty();
+        assertThat(activeGames.find(a.getId())).isPresent();
+    }
+
+    @Test
+    void 짝을_확정하는_중에_온_취소는_판이_정해질_때까지_기다려_MATCHED를_돌려준다() throws Exception {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+        MatchService matcher = service();
+        GameSessionService slow = org.mockito.Mockito.spy(games);
+        CountDownLatch inCreate = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(
+                        invocation -> {
+                            inCreate.countDown();
+                            Thread.sleep(300);
+                            return invocation.callRealMethod();
+                        })
+                .when(slow)
+                .create(anyList(), anyInt());
+        MatchService slowService =
+                new MatchService(
+                        queue,
+                        properties,
+                        slow,
+                        activeGames,
+                        users,
+                        mascots,
+                        published::add,
+                        clock,
+                        fixed);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        Future<Integer> matching = pool.submit(slowService::matchOnce);
+        assertThat(inCreate.await(5, TimeUnit.SECONDS)).isTrue();
+
+        MatchStatus cancelled = matcher.cancel(a.getId());
+
+        assertThat(matching.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+        pool.shutdownNow();
+        assertThat(cancelled.status()).isEqualTo(MatchStatus.State.MATCHED);
+    }
+
+    @Test
+    void 짝을_확정하는_중에_온_상태_조회는_NONE이_아니라_기다리는_중이다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+        queue.claim(a.getId(), b.getId());
+
+        assertThat(service().status(a.getId()).status()).isEqualTo(MatchStatus.State.WAITING);
+        queue.clearPending(a.getId(), b.getId());
+        assertThat(service().status(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
     }
 }

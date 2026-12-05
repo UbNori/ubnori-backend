@@ -45,8 +45,8 @@ class MatchQueueTest {
 
     @Test
     void 두_번_서도_한_항목이고_두_번째는_처음의_since를_돌려준다() {
-        Waiter first = queue.enqueue(w(1, 1000, 0));
-        Waiter second = queue.enqueue(w(1, 1000, 50));
+        Waiter first = queue.enqueue(w(1, 1000, 0)).orElseThrow();
+        Waiter second = queue.enqueue(w(1, 1000, 50)).orElseThrow();
 
         assertThat(first.since()).isEqualTo(T0);
         assertThat(second.since()).isEqualTo(T0);
@@ -188,6 +188,44 @@ class MatchQueueTest {
         queue.restore(original);
 
         assertThat(queue.find(1)).contains(original);
+    }
+
+    @Test
+    void 판_기록이_있는_회원은_줄에_설_수_없다() {
+        redis.opsForValue().set(com.ubnori.game.state.ActiveGames.key(1), "some-game");
+
+        assertThat(queue.enqueue(w(1, 1000, 0))).isEmpty();
+
+        assertThat(queue.find(1)).isEmpty();
+        assertThat(redis.opsForZSet().zCard(MatchQueue.QUEUE)).isZero();
+        redis.delete(com.ubnori.game.state.ActiveGames.key(1));
+    }
+
+    @Test
+    void claim이_성공하면_표식이_남아_표식이_있는_동안_서지_못한다() {
+        queue.enqueue(w(1, 1000, 0));
+        queue.enqueue(w(2, 1000, 0));
+
+        assertThat(queue.claim(1, 2)).isTrue();
+
+        assertThat(queue.isPending(1)).isTrue();
+        assertThat(queue.isPending(2)).isTrue();
+        assertThat(queue.enqueue(w(1, 1000, 0))).isEmpty();
+
+        queue.clearPending(1, 2);
+
+        assertThat(queue.isPending(1)).isFalse();
+        assertThat(queue.enqueue(w(1, 1000, 0))).isPresent();
+    }
+
+    @Test
+    void claim이_실패하면_표식을_남기지_않는다() {
+        queue.enqueue(w(1, 1000, 0));
+
+        assertThat(queue.claim(1, 2)).isFalse();
+
+        assertThat(queue.isPending(1)).isFalse();
+        assertThat(queue.isPending(2)).isFalse();
     }
 
     private int raceClaims(int threads, long a, long b) throws Exception {

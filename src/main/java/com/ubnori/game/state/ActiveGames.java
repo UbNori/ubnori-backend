@@ -24,7 +24,7 @@ public class ActiveGames {
         this.properties = properties;
     }
 
-    static String key(long userId) {
+    public static String key(long userId) {
         return "user:" + userId + ":game";
     }
 

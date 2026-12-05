@@ -1,5 +1,6 @@
 package com.ubnori.match;
 
+import com.ubnori.game.state.ActiveGames;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,13 +27,20 @@ class MatchQueue {
 
     static final String QUEUE = "match:queue";
 
+    /** 짝 확정 표식의 유효 시간. 판을 만드는 데 걸리는 시간보다 훨씬 길게 두어 서버가 죽어도 사람이 영원히 막히지 않게 한다. */
+    private static final long PENDING_TTL_MS = 10_000;
+
     /**
-     * KEYS: 줄, 항목. ARGV: 회원 번호, MMR, 학교 번호, since(ms), 유효 시간(ms). 이미 있으면 유효 시간만 늘리고(정렬 집합 멤버도 보장한다)
-     * 있던 값을, 없으면 쓴 값을 [mmr, universityId, since]로 돌려준다.
+     * KEYS: 줄, 항목, 판 기록, 짝 확정 표식. ARGV: 회원 번호, MMR, 학교 번호, since(ms), 유효 시간(ms). 판 기록이나 표식이 있으면 서지
+     * 않고 빈 값을 돌려준다(이미 판에 있거나 판이 만들어지는 중이다). 아니면 이미 있으면 유효 시간만 늘리고(정렬 집합 멤버도 보장한다) 있던 값을, 없으면 쓴 값을
+     * [mmr, universityId, since]로 돌려준다.
      */
     private static final RedisScript<List> ENQUEUE =
             RedisScript.of(
                     """
+                    if redis.call('exists', KEYS[3]) == 1 or redis.call('exists', KEYS[4]) == 1 then
+                        return {}
+                    end
                     if redis.call('exists', KEYS[2]) == 0 then
                         redis.call('hset', KEYS[2], 'mmr', ARGV[2], 'universityId', ARGV[3], 'since', ARGV[4])
                     end
@@ -104,6 +112,8 @@ class MatchQueue {
                     end
                     redis.call('del', KEYS[2], KEYS[3])
                     redis.call('zrem', KEYS[1], ARGV[1], ARGV[2])
+                    redis.call('set', 'match:pending:' .. ARGV[1], '1', 'PX', ARGV[3])
+                    redis.call('set', 'match:pending:' .. ARGV[2], '1', 'PX', ARGV[3])
                     return 1
                     """,
                     Long.class);
@@ -120,25 +130,41 @@ class MatchQueue {
         return "match:entry:" + userId;
     }
 
-    /** 줄에 세운다. 이미 서 있으면 그 사람의 기존 항목(since 포함)을 돌려주고 유효 시간만 늘린다. */
-    Waiter enqueue(Waiter waiter) {
+    static String pendingKey(long userId) {
+        return "match:pending:" + userId;
+    }
+
+    /**
+     * 줄에 세운다. 이미 서 있으면 그 사람의 기존 항목(since 포함)을 돌려주고 유효 시간만 늘린다.
+     *
+     * @return 이미 판이 있거나 판이 만들어지는 중이라 서지 못했으면 비어 있다
+     */
+    Optional<Waiter> enqueue(Waiter waiter) {
         List<?> stored =
                 redis.execute(
                         ENQUEUE,
-                        List.of(QUEUE, entryKey(waiter.userId())),
+                        List.of(
+                                QUEUE,
+                                entryKey(waiter.userId()),
+                                ActiveGames.key(waiter.userId()),
+                                pendingKey(waiter.userId())),
                         String.valueOf(waiter.userId()),
                         String.valueOf(waiter.mmr()),
                         String.valueOf(waiter.universityId()),
                         String.valueOf(waiter.since().toEpochMilli()),
                         String.valueOf(properties.queueTtl().toMillis()));
-        return new Waiter(
-                waiter.userId(),
-                Long.parseLong(String.valueOf(stored.get(1))),
-                Integer.parseInt(String.valueOf(stored.get(0))),
-                Instant.ofEpochMilli(Long.parseLong(String.valueOf(stored.get(2)))));
+        if (stored == null || stored.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(
+                new Waiter(
+                        waiter.userId(),
+                        Long.parseLong(String.valueOf(stored.get(1))),
+                        Integer.parseInt(String.valueOf(stored.get(0))),
+                        Instant.ofEpochMilli(Long.parseLong(String.valueOf(stored.get(2))))));
     }
 
-    /** 원래 {@code since} 그대로 줄에 되돌린다(판 생성에 실패해 보상할 때). */
+    /** 원래 {@code since} 그대로 줄에 되돌린다(판 생성에 실패해 보상할 때). 이미 판이 있는 사람은 되돌리지 않는다. */
     void restore(Waiter waiter) {
         enqueue(waiter);
     }
@@ -196,7 +222,20 @@ class MatchQueue {
                         CLAIM,
                         List.of(QUEUE, entryKey(a), entryKey(b)),
                         String.valueOf(a),
-                        String.valueOf(b));
+                        String.valueOf(b),
+                        String.valueOf(PENDING_TTL_MS));
         return Long.valueOf(1).equals(claimed);
+    }
+
+    /** 짝이 확정돼 판을 만드는 중인지. */
+    boolean isPending(long userId) {
+        return Boolean.TRUE.equals(redis.hasKey(pendingKey(userId)));
+    }
+
+    /** 판이 만들어졌거나 되돌려져 "짝 확정 중"이 끝났다. */
+    void clearPending(long... userIds) {
+        for (long userId : userIds) {
+            redis.delete(pendingKey(userId));
+        }
     }
 }
