@@ -82,6 +82,15 @@ public class GameSessionService {
      * @param firstSeat 먼저 던지는 자리(0 또는 1)
      */
     public GameSession create(List<Long> playerIds, int firstSeat) {
+        return create(playerIds, firstSeat, GameMode.QUICK);
+    }
+
+    /**
+     * 종류를 정해 새 게임을 만든다. 빠른 대전은 {@link GameMode#QUICK}, 친선전은 {@link GameMode#FRIENDLY}다.
+     *
+     * @param mode 판의 종류. 저장되고 바뀌지 않는다
+     */
+    public GameSession create(List<Long> playerIds, int firstSeat, GameMode mode) {
         Instant now = now();
         GameSession session =
                 new GameSession(
@@ -91,7 +100,8 @@ public class GameSessionService {
                         Game.start(firstSeat),
                         now.plus(turnProperties.limit()),
                         List.of(0, 0),
-                        null);
+                        null,
+                        mode);
         // 두 사람 모두 아직 판에 들어오지 않았으므로 이탈 마감을 함께 올린다.
         if (!store.create(session, now.plus(presenceProperties.grace()))) {
             throw new IllegalStateException("이미 있는 게임 번호다: " + session.gameId());

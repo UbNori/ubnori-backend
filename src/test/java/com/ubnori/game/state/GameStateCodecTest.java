@@ -80,6 +80,49 @@ class GameStateCodecTest {
         assertThat(session).isEqualTo(new GameSession(ID, List.of(10L, 20L), 7, expected));
     }
 
+    /** 버전 2에는 판 종류가 없다. 그 시절에는 빠른 대전 말고 판을 만드는 길이 없었으므로 빠른 대전으로 읽는다. */
+    @Test
+    void 버전_2_저장물은_빠른_대전으로_읽는다() {
+        String stored =
+                """
+                {"version":2,"gameId":"%s","playerIds":[10,20],"seq":3,"currentSeat":0,
+                 "winnerSeat":null,
+                 "turn":{"pending":[],"throwsLeft":1,"bonusThrows":0},
+                 "sides":[
+                   [{"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]},
+                    {"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]}],
+                   [{"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]},
+                    {"state":"WAITING","trail":[]},{"state":"WAITING","trail":[]}]],
+                 "turnDeadlineMillis":1700000020123,"timeoutStreaks":[1,0],"endReason":null}
+                """
+                        .formatted(ID);
+
+        GameSession session = codec.decode(stored);
+
+        assertThat(session.mode()).isEqualTo(GameMode.QUICK);
+        assertThat(session.seq()).isEqualTo(3);
+        assertThat(session.timeoutStreaks()).containsExactly(1, 0);
+    }
+
+    @Test
+    void 판_종류가_저장되고_읽힌다() {
+        for (GameMode mode : GameMode.values()) {
+            GameSession session =
+                    new GameSession(
+                            ID,
+                            List.of(10L, 20L),
+                            2,
+                            Game.start(0),
+                            Instant.ofEpochMilli(5_000),
+                            List.of(0, 0),
+                            null,
+                            mode);
+
+            assertThat(codec.encode(session)).contains("\"mode\":\"" + mode.name() + "\"");
+            assertThat(codec.decode(codec.encode(session))).isEqualTo(session);
+        }
+    }
+
     @Test
     void 마감과_연속_시간_초과와_끝난_이유가_그대로_복원된다() {
         Game over = Game.start(0).forfeit(1, GameEvent.GameOver.Reason.IDLE_FORFEIT).game();
@@ -111,18 +154,18 @@ class GameStateCodecTest {
     void 저장할_때는_형식_버전을_적는다() {
         GameSession session = new GameSession(ID, List.of(10L, 20L), 0, Game.start(1));
 
-        assertThat(codec.encode(session)).contains("\"version\":2");
+        assertThat(codec.encode(session)).contains("\"version\":3");
     }
 
     @Test
     void 모르는_형식_버전은_읽지_않는다() {
         String newer =
                 codec.encode(new GameSession(ID, List.of(10L, 20L), 0, Game.start(0)))
-                        .replace("\"version\":2", "\"version\":3");
+                        .replace("\"version\":3", "\"version\":4");
 
         assertThatThrownBy(() -> codec.decode(newer))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("3");
+                .hasMessageContaining("4");
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.ubnori.game.state;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import com.ubnori.game.engine.Game;
 import com.ubnori.game.engine.GameEvent;
@@ -66,5 +67,61 @@ class GameSessionTest {
         assertThat(next.timeoutStreaks()).containsExactly(1, 0);
         assertThat(next.endReason()).isEqualTo(GameEvent.GameOver.Reason.COMPLETED);
         assertThat(next.playerIds()).containsExactly(1L, 2L);
+    }
+
+    @Test
+    void 판_종류를_정하지_않으면_빠른_대전이다() {
+        assertThat(new GameSession(ID, List.of(1L, 2L), 0, Game.start(0)).mode())
+                .isEqualTo(GameMode.QUICK);
+        assertThat(
+                        new GameSession(
+                                        ID,
+                                        List.of(1L, 2L),
+                                        0,
+                                        Game.start(0),
+                                        null,
+                                        List.of(0, 0),
+                                        null)
+                                .mode())
+                .isEqualTo(GameMode.QUICK);
+    }
+
+    @Test
+    void 판_종류는_비워_둘_수_없다() {
+        assertThatNullPointerException()
+                .isThrownBy(
+                        () ->
+                                new GameSession(
+                                        ID,
+                                        List.of(1L, 2L),
+                                        0,
+                                        Game.start(0),
+                                        null,
+                                        List.of(0, 0),
+                                        null,
+                                        null));
+    }
+
+    @Test
+    void 다음_상태도_판_종류를_이어받는다() {
+        GameSession friendly =
+                new GameSession(
+                        ID,
+                        List.of(1L, 2L),
+                        0,
+                        Game.start(0),
+                        null,
+                        List.of(0, 0),
+                        null,
+                        GameMode.FRIENDLY);
+
+        assertThat(friendly.next(Game.start(0), null, List.of(0, 0), null).mode())
+                .isEqualTo(GameMode.FRIENDLY);
+    }
+
+    @Test
+    void 친선전만_랭킹에_반영하지_않는다() {
+        assertThat(GameMode.QUICK.countsForRanking()).isTrue();
+        assertThat(GameMode.FRIENDLY.countsForRanking()).isFalse();
     }
 }

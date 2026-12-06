@@ -18,6 +18,7 @@ import java.util.OptionalInt;
  * @param turnDeadline 지금 행동해야 하는 마감 시각. 끝난 게임이거나 마감이 없던 옛 형식 게임이면 {@code null}
  * @param timeoutStreaks 자리별 <b>연속 시간 초과</b> 횟수(길이 2). 서버가 대신 행동하면 그 자리가 +1, 그 자리 사람이 직접 행동하면 0이 된다
  * @param endReason 끝난 이유. 진행 중이면 {@code null}
+ * @param mode 판의 종류. 만들 때 정하고 바뀌지 않는다
  */
 public record GameSession(
         String gameId,
@@ -26,11 +27,13 @@ public record GameSession(
         Game game,
         Instant turnDeadline,
         List<Integer> timeoutStreaks,
-        GameEvent.GameOver.Reason endReason) {
+        GameEvent.GameOver.Reason endReason,
+        GameMode mode) {
 
     public GameSession {
         Objects.requireNonNull(gameId, "gameId");
         Objects.requireNonNull(game, "game");
+        Objects.requireNonNull(mode, "mode");
         playerIds = List.copyOf(playerIds);
         if (playerIds.size() != Game.SEATS || playerIds.stream().distinct().count() != Game.SEATS) {
             throw new IllegalArgumentException("서로 다른 두 사람이 필요하다: " + playerIds);
@@ -44,7 +47,19 @@ public record GameSession(
         }
     }
 
-    /** 마감 없이, 연속 시간 초과 0, 끝난 이유 없이 만든다(타이머를 모르는 코드와 옛 형식을 위한 기본값). */
+    /** 판 종류를 {@link GameMode#QUICK}으로 만든다(종류를 모르는 코드와 옛 형식을 위한 기본값). */
+    public GameSession(
+            String gameId,
+            List<Long> playerIds,
+            long seq,
+            Game game,
+            Instant turnDeadline,
+            List<Integer> timeoutStreaks,
+            GameEvent.GameOver.Reason endReason) {
+        this(gameId, playerIds, seq, game, turnDeadline, timeoutStreaks, endReason, GameMode.QUICK);
+    }
+
+    /** 마감 없이, 연속 시간 초과 0, 끝난 이유 없이, 빠른 대전으로 만든다(타이머를 모르는 코드와 옛 형식을 위한 기본값). */
     public GameSession(String gameId, List<Long> playerIds, long seq, Game game) {
         this(gameId, playerIds, seq, game, null, List.of(0, 0), null);
     }
@@ -61,6 +76,7 @@ public record GameSession(
             Instant deadline,
             List<Integer> streaks,
             GameEvent.GameOver.Reason endReason) {
-        return new GameSession(gameId, playerIds, seq + 1, next, deadline, streaks, endReason);
+        return new GameSession(
+                gameId, playerIds, seq + 1, next, deadline, streaks, endReason, mode);
     }
 }
