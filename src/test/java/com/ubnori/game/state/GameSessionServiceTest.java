@@ -77,6 +77,22 @@ class GameSessionServiceTest {
     }
 
     @Test
+    void 친선전으로_만든_판은_종류가_남는다() {
+        GameSession created = autowired.create(List.of(ZERO, ONE), 0, GameMode.FRIENDLY);
+
+        assertThat(created.mode()).isEqualTo(GameMode.FRIENDLY);
+        assertThat(autowired.get(created.gameId(), ZERO).mode()).isEqualTo(GameMode.FRIENDLY);
+    }
+
+    @Test
+    void 종류를_안_정하고_만든_판은_빠른_대전이다() {
+        GameSession created = autowired.create(List.of(ZERO, ONE), 0);
+
+        assertThat(created.mode()).isEqualTo(GameMode.QUICK);
+        assertThat(autowired.get(created.gameId(), ZERO).mode()).isEqualTo(GameMode.QUICK);
+    }
+
+    @Test
     void 같은_사람_둘로는_게임을_만들지_않는다() {
         assertThatThrownBy(() -> autowired.create(List.of(ZERO, ZERO), 0))
                 .isInstanceOf(IllegalArgumentException.class);

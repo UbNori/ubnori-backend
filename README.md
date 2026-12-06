@@ -604,6 +604,67 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - 줄은 오래 기다린 앞쪽 `scan-limit`명만 읽는다. 지금 규모에서는 충분하다.
 - MMR은 줄에 설 때의 값이다. 승패에 따른 MMR 갱신은 #31.
 
+## 친선전 방
+
+설계는 `docs/superpowers/specs/2026-12-06-friendly-room-design.md`, 코드는 `match`(`RoomService`·`RoomStore`·`RoomCodes`·`GameStarter`·`RoomController`). 짝짓기 대신 **초대 코드**로 만난 두 사람이 판을 시작하고, 판을 시작하는 부분과 알림(`MATCH_FOUND`)은 빠른 대전과 같다.
+
+**규칙**
+
+- 방장이 방을 만들면 **6자 코드**(`ABCDEFGHJKMNPQRSTUVWXYZ23456789` 31글자: 헷갈리는 `I`·`L`·`O`·`0`·`1` 제외)가 붙는다. 입장할 때 **대소문자와 공백은 가리지 않는다**.
+- 방은 **10분** 뒤 사라진다(`ttl`). 방장의 연결이 끊겨도 그때까지 남는다(줄과 다르다). 방장이 자리를 비운 방에 손님이 들어오면 판은 만들어지고, 방장이 돌아오지 않으면 이탈 유예(60초)가 정리한다.
+- 손님이 입장하면 **준비 확인 없이 바로** 판이 시작되고, 자리 순서와 선공은 무작위다. 방은 이때 사라진다.
+- 한 사람이 **방 하나**만 가진다. 새로 만들면 이전 방은 닫히고 코드가 바뀐다.
+- **판·줄·방은 한 사람에게 하나씩만**이다. 판 중에는 방을 만들거나 들어갈 수 없고(409 `ROOM_ALREADY_IN_GAME`), 빠른 대전 줄에 서 있으면(짝 확정 중 포함) 409 `ROOM_IN_QUEUE`, 방이 있는 사람이 줄에 서려 하면 409 `MATCH_HAS_ROOM`, 방이 있는 사람이 다른 방에 들어가려 하면 409 `ROOM_HAS_ROOM`(먼저 취소), 자기 방에 들어가려 하면 409 `ROOM_OWN_ROOM`이다.
+- 없는 코드, 만료, 이미 시작됨, 형식 오류(길이·글자), 방장이 ACTIVE가 아님은 **모두 같은 404 `ROOM_NOT_FOUND`**이다(코드를 알아내는 데 쓰이지 않게).
+- 친선전은 **랭킹(MMR·학교 점수)에 반영하지 않는다**. 판에 `GameMode.FRIENDLY`가 저장되고(저장 형식 v3, v1·v2는 `QUICK`으로 읽는다), 결과를 저장하는 쪽(#30·#31)이 `GameMode.countsForRanking()`으로 걸러야 한다.
+
+**API** (ACTIVE 회원, 응답은 공통 형식)
+
+| 요청 | 하는 일 |
+| --- | --- |
+| `POST /api/rooms` | 방을 만든다. 응답에 `code`와 남은 시간(`expiresInSeconds`) |
+| `POST /api/rooms/{code}/join` | 입장하면 판이 시작되고 응답이 바로 `MATCHED`다. 404·409는 위 규칙 |
+| `GET /api/rooms/mine` | 내 방 상태(새로고침 뒤 자기 방과 코드를 찾는 용도, `MATCH_FOUND`를 놓쳤을 때 확인하는 용도) |
+| `DELETE /api/rooms/mine` | 내 방을 닫는다. 방이 없어도 오류가 아니다. **응답이 `MATCHED`면 취소가 늦어 이미 판이 시작된 것**이다 |
+
+```json
+{"status":"NONE","code":null,"expiresInSeconds":null,"match":null}
+{"status":"OPEN","code":"K7M2QX","expiresInSeconds":583,"match":null}
+{"status":"MATCHED","code":null,"expiresInSeconds":null,"match":{"gameId":"…","mySeat":1,"opponent":{…}}}
+```
+
+해당 없는 필드는 빠지지 않고 `null`로 온다.
+
+**`MATCH_FOUND`**는 빠른 대전과 같은 `/user/queue/match`로 오고, **`mode`**가 더해졌다(`QUICK` 또는 `FRIENDLY`, `firstSeat` 다음 자리). 방장과 입장한 사람 **둘 다**에게 간다.
+
+```json
+{"type":"MATCH_FOUND","gameId":"…","mySeat":0,"firstSeat":1,"mode":"FRIENDLY","opponent":{…}}
+```
+
+**클라이언트 순서 (중요)**
+
+1. 방장: STOMP 연결 → `/user/queue/match` 구독 → **그다음** `POST /api/rooms`. 코드(또는 코드가 담긴 링크 — 링크는 프런트가 만든다)를 상대에게 전한다.
+2. 방장은 `MATCH_FOUND`를 기다리고, 놓쳤을 수 있으니 몇 초마다 `GET /api/rooms/mine`으로도 확인한다. `MATCHED`면 같은 `gameId`가 들어 있다. 새로고침한 방장은 `GET`으로 코드를 되찾는다.
+3. 손님: STOMP 연결 → 구독 → `POST /api/rooms/{code}/join`. 응답이 `MATCHED`이고 `MATCH_FOUND`도 온다.
+4. 둘 다 그 `gameId`로 `/topic/games/{id}`를 구독하고 `sync`한다([턴 타이머·이탈·재접속](#턴-타이머이탈재접속)의 순서).
+
+**설정 (`ubnori.room.*`)**
+
+| 이름 | 기본 | 뜻 |
+| --- | --- | --- |
+| `ttl` | 10m | 방이 남는 시간(1초 이상) |
+| `code-length` | 6 | 코드 글자 수(4~16) |
+
+잘못된 값이면 서버가 뜨지 않는다.
+
+**알아 둘 점**
+
+- **Redis Cluster는 지원하지 않는다.** 방 키·회원 키·"짝 확정 중" 표식을 한 스크립트에서 함께 쓴다.
+- **서버가 여러 대일 때 개인 메시지**(`MATCH_FOUND`)는 아직 서버 사이에 이어지지 않는다(#37). 입장을 처리한 서버가 그 방장의 연결을 들고 있을 때만 바로 도착하므로, 방장은 `GET /api/rooms/mine`으로 확인해야 한다.
+- 코드를 무작정 대 보는 것을 막는 횟수 제한은 아직 없다(#35). 코드가 약 9억 가지(31⁶)이고 방이 10분만 남아 지금 규모에서는 현실적이지 않다고 본다.
+- 입장을 처리하다 판을 만들지 못하면 방은 되살아나 같은 코드로 다시 들어올 수 있다.
+- 친선전 결과가 MMR·학교 점수에 들어가지 않게 하는 일은 결과 저장 쪽(#30·#31)의 몫이다.
+
 ## 패키지 구조
 
 도메인별로 나눈다: `auth`, `user`, `university`, `verification`, `game`, `realtime`(웹소켓 연결·인증), `match`, `ranking`, `admin`, 공통은 `global`.

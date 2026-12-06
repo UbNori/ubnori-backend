@@ -26,9 +26,11 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class GameStateCodec {
 
-    static final int FORMAT_VERSION = 2;
+    static final int FORMAT_VERSION = 3;
 
-    /** 버전 1은 마감·연속 시간 초과·끝난 이유가 없다. 읽으면 마감 없음, 연속 0, 끝난 이유 없음으로 본다. */
+    /**
+     * 버전 1은 마감·연속 시간 초과·끝난 이유가 없다. 읽으면 마감 없음, 연속 0, 끝난 이유 없음으로 본다. 버전 2는 판 종류가 없다. 읽으면 빠른 대전으로 본다.
+     */
     private static final int OLDEST_READABLE_VERSION = 1;
 
     /** API 응답용 JSON 설정(spring.jackson)을 바꿔도 저장 형식이 따라 바뀌지 않게, 앱 공용 설정을 쓰지 않는다. */
@@ -58,7 +60,8 @@ class GameStateCodec {
             List<List<StoredPiece>> sides,
             Long turnDeadlineMillis,
             List<Integer> timeoutStreaks,
-            String endReason) {
+            String endReason,
+            String mode) {
 
         static Stored from(GameSession session) {
             Game game = session.game();
@@ -80,7 +83,8 @@ class GameStateCodec {
                             .toList(),
                     session.turnDeadline() == null ? null : session.turnDeadline().toEpochMilli(),
                     session.timeoutStreaks(),
-                    session.endReason() == null ? null : session.endReason().name());
+                    session.endReason() == null ? null : session.endReason().name(),
+                    session.mode().name());
         }
 
         GameSession toSession() {
@@ -97,7 +101,8 @@ class GameStateCodec {
                     game,
                     turnDeadlineMillis == null ? null : Instant.ofEpochMilli(turnDeadlineMillis),
                     timeoutStreaks == null ? List.of(0, 0) : timeoutStreaks,
-                    endReason == null ? null : GameEvent.GameOver.Reason.valueOf(endReason));
+                    endReason == null ? null : GameEvent.GameOver.Reason.valueOf(endReason),
+                    mode == null ? GameMode.QUICK : GameMode.valueOf(mode));
         }
 
         private static Side toSide(List<StoredPiece> stored) {

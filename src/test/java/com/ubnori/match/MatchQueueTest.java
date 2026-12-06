@@ -33,9 +33,11 @@ class MatchQueueTest {
     @BeforeEach
     @AfterEach
     void clean() {
-        var keys = redis.keys("match:*");
-        if (keys != null && !keys.isEmpty()) {
-            redis.delete(keys);
+        for (String pattern : java.util.List.of("match:*", "room:*", "user:*:room")) {
+            var keys = redis.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
         }
     }
 
@@ -249,5 +251,73 @@ class MatchQueueTest {
         }
         pool.shutdownNow();
         return wins;
+    }
+
+    @Test
+    void 표식이_없으면_기다리지_않고_돌아온다() {
+        long start = System.nanoTime();
+
+        queue.awaitNotPending(1, java.time.Duration.ofSeconds(2));
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+                .isLessThan(java.time.Duration.ofMillis(500));
+    }
+
+    @Test
+    void 표식이_사라지면_그때_돌아온다() throws Exception {
+        redis.opsForValue().set(MatchQueue.pendingKey(1), "1");
+        Thread remover =
+                new Thread(
+                        () -> {
+                            try {
+                                Thread.sleep(200);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            redis.delete(MatchQueue.pendingKey(1));
+                        });
+        remover.start();
+        long start = System.nanoTime();
+
+        queue.awaitNotPending(1, java.time.Duration.ofSeconds(5));
+
+        java.time.Duration waited = java.time.Duration.ofNanos(System.nanoTime() - start);
+        remover.join();
+        assertThat(waited)
+                .isGreaterThanOrEqualTo(java.time.Duration.ofMillis(150))
+                .isLessThan(java.time.Duration.ofSeconds(2));
+    }
+
+    @Test
+    void 표식이_계속_있으면_최대_시간에_돌아온다() {
+        redis.opsForValue().set(MatchQueue.pendingKey(1), "1");
+        long start = System.nanoTime();
+
+        queue.awaitNotPending(1, java.time.Duration.ofMillis(300));
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+                .isGreaterThanOrEqualTo(java.time.Duration.ofMillis(250))
+                .isLessThan(java.time.Duration.ofSeconds(2));
+    }
+
+    @Test
+    void hasRoom은_방장_키가_가리키는_방이_있을_때만_true다() {
+        redis.opsForValue().set(RoomStore.hostKey(1), "AAAAAA");
+        assertThat(queue.hasRoom(1)).isFalse(); // 방이 없다(어긋난 방장 키)
+
+        redis.opsForHash().put(RoomStore.roomKey("AAAAAA"), "hostId", "1");
+        assertThat(queue.hasRoom(1)).isTrue();
+        assertThat(queue.hasRoom(2)).isFalse();
+    }
+
+    @Test
+    void 방이_있는_사람은_줄에_서지_못하고_어긋난_방장_키는_막지_않는다() {
+        redis.opsForValue().set(RoomStore.hostKey(1), "AAAAAA");
+        assertThat(queue.enqueue(w(1, 1000, 0))).isPresent(); // 방 없음 = 어긋난 방장 키
+        queue.leave(1);
+
+        redis.opsForHash().put(RoomStore.roomKey("AAAAAA"), "hostId", "1");
+        assertThat(queue.enqueue(w(1, 1000, 0))).isEmpty();
+        assertThat(queue.find(1)).isEmpty();
     }
 }

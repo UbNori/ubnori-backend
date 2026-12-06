@@ -2,6 +2,7 @@ package com.ubnori.realtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ubnori.game.state.GameMode;
 import com.ubnori.match.MatchFoundEvent;
 import com.ubnori.match.MatchView;
 import com.ubnori.university.dto.MascotResponse;
@@ -14,6 +15,10 @@ class MatchMessagesTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     private static MatchFoundEvent event(MascotResponse mascot) {
+        return event(mascot, GameMode.QUICK);
+    }
+
+    private static MatchFoundEvent event(MascotResponse mascot, GameMode mode) {
         return new MatchFoundEvent(
                 7,
                 new MatchView(
@@ -23,7 +28,8 @@ class MatchMessagesTest {
                                 "상대닉",
                                 new MatchView.School(3L, "서울대학교", "서울대", "#112233"),
                                 mascot)),
-                1);
+                1,
+                mode);
     }
 
     @Test
@@ -38,7 +44,7 @@ class MatchMessagesTest {
         assertThat(actual)
                 .isEqualTo(
                         "{\"type\":\"MATCH_FOUND\",\"gameId\":\"g1\",\"mySeat\":0,\"firstSeat\":1,"
-                                + "\"opponent\":{\"nickname\":\"상대닉\",\"university\":{\"id\":3,"
+                                + "\"mode\":\"QUICK\",\"opponent\":{\"nickname\":\"상대닉\",\"university\":{\"id\":3,"
                                 + "\"name\":\"서울대학교\",\"shortName\":\"서울대\",\"primaryColor\":\"#112233\"},"
                                 + "\"mascot\":{\"name\":\"수리\",\"imageUrl\":\"https://i/m.png\","
                                 + "\"pieceSpriteUrl\":\"https://i/p.png\"}}}");
@@ -49,5 +55,14 @@ class MatchMessagesTest {
         String actual = json.writeValueAsString(MatchMessages.MatchFoundMessage.of(event(null)));
 
         assertThat(actual).endsWith("\"mascot\":null}}");
+    }
+
+    @Test
+    void 친선전은_mode가_FRIENDLY로_나간다() {
+        String actual =
+                json.writeValueAsString(
+                        MatchMessages.MatchFoundMessage.of(event(null, GameMode.FRIENDLY)));
+
+        assertThat(actual).contains("\"firstSeat\":1,\"mode\":\"FRIENDLY\",\"opponent\"");
     }
 }

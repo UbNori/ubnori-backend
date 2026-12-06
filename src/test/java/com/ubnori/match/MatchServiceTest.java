@@ -1,6 +1,7 @@
 package com.ubnori.match;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.game.state.ActiveGames;
+import com.ubnori.game.state.GameMode;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
 import com.ubnori.game.state.TestClock;
@@ -42,6 +44,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class MatchServiceTest {
 
     @Autowired MatchQueue queue;
+    @Autowired RoomStore rooms;
     @Autowired MatchProperties properties;
     @Autowired GameSessionService games;
     @Autowired ActiveGames activeGames;
@@ -101,13 +104,11 @@ class MatchServiceTest {
     }
 
     private void clearRedis() {
-        var keys = redis.keys("match:*");
-        var userKeys = redis.keys("user:*:game");
-        if (keys != null && !keys.isEmpty()) {
-            redis.delete(keys);
-        }
-        if (userKeys != null && !userKeys.isEmpty()) {
-            redis.delete(userKeys);
+        for (String pattern : List.of("match:*", "user:*:game", "room:*", "user:*:room")) {
+            var keys = redis.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
         }
     }
 
@@ -167,6 +168,22 @@ class MatchServiceTest {
         assertThat(activeGames.find(b.getId())).contains(gameId);
         GameSession session = games.get(gameId, a.getId());
         assertThat(session.playerIds()).containsExactlyInAnyOrder(a.getId(), b.getId());
+    }
+
+    @Test
+    void 빠른_대전으로_만든_판은_QUICK이다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+
+        service().matchOnce();
+
+        assertThat(found())
+                .hasSize(2)
+                .allSatisfy(e -> assertThat(e.mode()).isEqualTo(GameMode.QUICK));
+        GameSession session = games.get(found().get(0).match().gameId(), a.getId());
+        assertThat(session.mode()).isEqualTo(GameMode.QUICK);
     }
 
     @Test
@@ -303,7 +320,8 @@ class MatchServiceTest {
         Waiter wa = stand(a);
         Waiter wb = stand(b);
         GameSessionService broken = mock(GameSessionService.class);
-        when(broken.create(anyList(), anyInt())).thenThrow(new IllegalStateException("boom"));
+        when(broken.create(anyList(), anyInt(), any(GameMode.class)))
+                .thenThrow(new IllegalStateException("boom"));
         MatchService service =
                 new MatchService(
                         queue,
@@ -530,7 +548,7 @@ class MatchServiceTest {
                             return invocation.callRealMethod();
                         })
                 .when(slow)
-                .create(anyList(), anyInt());
+                .create(anyList(), anyInt(), any(GameMode.class));
         MatchService service =
                 new MatchService(
                         queue,
@@ -566,7 +584,7 @@ class MatchServiceTest {
                             return invocation.callRealMethod();
                         })
                 .when(slow)
-                .create(anyList(), anyInt());
+                .create(anyList(), anyInt(), any(GameMode.class));
         MatchService slowService =
                 new MatchService(
                         queue,
@@ -600,5 +618,36 @@ class MatchServiceTest {
         assertThat(service().status(a.getId()).status()).isEqualTo(MatchStatus.State.WAITING);
         queue.clearPending(a.getId(), b.getId());
         assertThat(service().status(a.getId()).status()).isEqualTo(MatchStatus.State.NONE);
+    }
+
+    @Test
+    void 방이_있는_회원이_줄에_서면_MATCH_HAS_ROOM이다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        rooms.create(a.getId(), "K7M2XQ", clock.instant());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service().enqueue(a.getId()))
+                .isInstanceOfSatisfying(
+                        com.ubnori.global.exception.BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(MatchErrorCode.MATCH_HAS_ROOM));
+        assertThat(queue.find(a.getId())).isEmpty();
+        assertThat(rooms.find("K7M2XQ")).isPresent();
+    }
+
+    @Test
+    void 방_키가_사라져_방장_키만_남았으면_줄_서기를_막지_않는다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        rooms.create(a.getId(), "K7M2XQ", clock.instant());
+        redis.delete(RoomStore.roomKey("K7M2XQ"));
+
+        MatchStatus status = service().enqueue(a.getId());
+
+        assertThat(status.status()).isEqualTo(MatchStatus.State.WAITING);
+    }
+
+    @Test
+    void 방이_없으면_줄_서기는_그대로다() {
+        User a = fixtures.member("a", schoolA, 1000);
+
+        assertThat(service().enqueue(a.getId()).status()).isEqualTo(MatchStatus.State.WAITING);
     }
 }
