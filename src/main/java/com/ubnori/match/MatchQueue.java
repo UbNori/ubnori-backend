@@ -31,14 +31,18 @@ class MatchQueue {
     static final long PENDING_TTL_MS = 10_000;
 
     /**
-     * KEYS: 줄, 항목, 판 기록, 짝 확정 표식. ARGV: 회원 번호, MMR, 학교 번호, since(ms), 유효 시간(ms). 판 기록이나 표식이 있으면 서지
-     * 않고 빈 값을 돌려준다(이미 판에 있거나 판이 만들어지는 중이다). 아니면 이미 있으면 유효 시간만 늘리고(정렬 집합 멤버도 보장한다) 있던 값을, 없으면 쓴 값을
-     * [mmr, universityId, since]로 돌려준다.
+     * KEYS: 줄, 항목, 판 기록, 짝 확정 표식, 방장 키. ARGV: 회원 번호, MMR, 학교 번호, since(ms), 유효 시간(ms). 판 기록이나 표식이
+     * 있으면 서지 않고 빈 값을 돌려준다(이미 판에 있거나 판이 만들어지는 중이다). 아니면 이미 있으면 유효 시간만 늘리고(정렬 집합 멤버도 보장한다) 있던 값을, 없으면
+     * 쓴 값을 [mmr, universityId, since]로 돌려준다.
      */
     private static final RedisScript<List> ENQUEUE =
             RedisScript.of(
                     """
                     if redis.call('exists', KEYS[3]) == 1 or redis.call('exists', KEYS[4]) == 1 then
+                        return {}
+                    end
+                    local room = redis.call('get', KEYS[5])
+                    if room and redis.call('exists', 'room:' .. room) == 1 then
                         return {}
                     end
                     if redis.call('exists', KEYS[2]) == 0 then
@@ -147,7 +151,8 @@ class MatchQueue {
                                 QUEUE,
                                 entryKey(waiter.userId()),
                                 ActiveGames.key(waiter.userId()),
-                                pendingKey(waiter.userId())),
+                                pendingKey(waiter.userId()),
+                                RoomStore.hostKey(waiter.userId())),
                         String.valueOf(waiter.userId()),
                         String.valueOf(waiter.mmr()),
                         String.valueOf(waiter.universityId()),
@@ -230,6 +235,25 @@ class MatchQueue {
     /** 짝이 확정돼 판을 만드는 중인지. */
     boolean isPending(long userId) {
         return Boolean.TRUE.equals(redis.hasKey(pendingKey(userId)));
+    }
+
+    /** 이 회원이 만들어 둔 친선전 방이 있는가. 방장 키가 가리키는 방이 실제로 있을 때만 그렇다(어긋난 방장 키는 세지 않는다). */
+    boolean hasRoom(long userId) {
+        String code = redis.opsForValue().get(RoomStore.hostKey(userId));
+        return code != null && Boolean.TRUE.equals(redis.hasKey(RoomStore.roomKey(code)));
+    }
+
+    /** "짝 확정 중" 표식이 사라질 때까지 25ms마다 보며 최대 {@code max}를 기다린다. 이미 없으면 곧바로 돌아온다. */
+    void awaitNotPending(long userId, java.time.Duration max) {
+        long deadline = System.nanoTime() + max.toNanos();
+        while (isPending(userId) && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /** 판이 만들어졌거나 되돌려져 "짝 확정 중"이 끝났다. */

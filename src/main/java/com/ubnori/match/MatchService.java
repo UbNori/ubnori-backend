@@ -125,13 +125,21 @@ public class MatchService {
         if (user.getUniversity() == null) {
             throw new IllegalStateException("학교가 없는 회원은 줄에 설 수 없다: " + userId);
         }
-        queue.enqueue(
-                        new Waiter(
-                                userId,
-                                user.getUniversity().getId(),
-                                user.getMmr(),
-                                clock.instant()))
-                .orElseThrow(() -> new BusinessException(MatchErrorCode.MATCH_ALREADY_IN_GAME));
+        boolean stood =
+                queue.enqueue(
+                                new Waiter(
+                                        userId,
+                                        user.getUniversity().getId(),
+                                        user.getMmr(),
+                                        clock.instant()))
+                        .isPresent();
+        if (!stood) {
+            // 판에 있거나 판이 만들어지는 중이거나 만들어 둔 친선전 방이 있다.
+            throw new BusinessException(
+                    queue.hasRoom(userId)
+                            ? MatchErrorCode.MATCH_HAS_ROOM
+                            : MatchErrorCode.MATCH_ALREADY_IN_GAME);
+        }
         try {
             matchOnce();
         } catch (RuntimeException e) {
@@ -143,24 +151,8 @@ public class MatchService {
     /** 줄에서 나온다. 나온 뒤의 상태를 돌려주므로, 이미 짝이 지어졌다면 {@code MATCHED}다. */
     public MatchStatus cancel(long userId) {
         queue.leave(userId);
-        awaitPairing(userId);
+        queue.awaitNotPending(userId, PAIRING_WAIT);
         return status(userId);
-    }
-
-    /**
-     * 짝이 막 확정돼 판을 만드는 중이면 끝날 때까지 잠깐 기다린다. 그래야 취소가 늦었다면 {@code MATCHED}로 알 수 있다(그냥 {@code NONE}을
-     * 돌려주면 취소했다고 믿은 사람에게 곧 판이 만들어진다).
-     */
-    private void awaitPairing(long userId) {
-        long deadline = System.nanoTime() + PAIRING_WAIT.toNanos();
-        while (queue.isPending(userId) && System.nanoTime() < deadline) {
-            try {
-                Thread.sleep(25);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
     }
 
     public MatchStatus status(long userId) {
