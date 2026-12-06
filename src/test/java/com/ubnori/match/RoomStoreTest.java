@@ -170,6 +170,39 @@ class RoomStoreTest {
         assertThat(rooms.find("GGGGGG")).isPresent();
     }
 
+    @Test
+    void 방장_키가_이_방을_가리키지_않으면_입장할_수_없다() {
+        joinable(HOST, "K7M2XQ");
+        redis.delete(RoomStore.hostKey(HOST)); // 방 키만 남은 어긋난 상태
+
+        assertThat(rooms.join("K7M2XQ", GUEST).status()).isEqualTo(RoomStore.JoinStatus.NOT_FOUND);
+        assertThat(hasKey(MatchQueue.pendingKey(GUEST))).isFalse();
+        assertThat(rooms.find("K7M2XQ")).isPresent();
+
+        redis.opsForValue().set(RoomStore.hostKey(HOST), "ZZZZZZ");
+        assertThat(rooms.join("K7M2XQ", GUEST).status()).isEqualTo(RoomStore.JoinStatus.NOT_FOUND);
+        assertThat(hasKey(MatchQueue.pendingKey(GUEST))).isFalse();
+    }
+
+    @Test
+    void 방장이_판이나_줄이나_확정_중이면_입장할_수_없다() {
+        joinable(HOST, "K7M2XQ");
+
+        for (String key :
+                List.of(
+                        ActiveGames.key(HOST),
+                        MatchQueue.entryKey(HOST),
+                        MatchQueue.pendingKey(HOST))) {
+            redis.opsForValue().set(key, "x");
+            assertThat(rooms.join("K7M2XQ", GUEST).status())
+                    .isEqualTo(RoomStore.JoinStatus.NOT_FOUND);
+            assertThat(hasKey(MatchQueue.pendingKey(GUEST))).isFalse();
+            assertThat(rooms.find("K7M2XQ")).isPresent();
+            redis.delete(key);
+        }
+        assertThat(rooms.join("K7M2XQ", GUEST).status()).isEqualTo(RoomStore.JoinStatus.JOINED);
+    }
+
     /** 거절 뒤에도 방은 그대로이고 방장·손님 어느 쪽에도 표식이 없다. */
     private void assertRoomUntouched() {
         assertThat(rooms.find("K7M2XQ")).isPresent();

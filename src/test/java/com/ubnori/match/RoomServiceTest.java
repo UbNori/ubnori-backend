@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
@@ -448,6 +449,48 @@ class RoomServiceTest {
         RoomStatus retry = healthy.join(b.getId(), code);
         gameIds.add(retry.match().gameId());
         assertThat(retry.status()).isEqualTo(RoomStatus.State.MATCHED);
+    }
+
+    @Test
+    void 방을_되살리는_동안에는_두_사람의_표식이_남아_있다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        String code = service().create(a.getId()).code();
+        GameSessionService broken = spy(games);
+        doThrow(new IllegalStateException("저장 실패"))
+                .when(broken)
+                .create(anyList(), anyInt(), any(GameMode.class));
+        RoomStore watched = spy(rooms);
+        List<Boolean> pendingWhileRestoring = new CopyOnWriteArrayList<>();
+        doAnswer(
+                        invocation -> {
+                            pendingWhileRestoring.add(queue.isPending(a.getId()));
+                            pendingWhileRestoring.add(queue.isPending(b.getId()));
+                            return invocation.callRealMethod();
+                        })
+                .when(watched)
+                .restore(any(RoomStore.Room.class));
+        GameStarter starter = new GameStarter(broken, users, mascots, published::add, fixed);
+        RoomService failing =
+                new RoomService(
+                        watched,
+                        properties,
+                        queue,
+                        games,
+                        activeGames,
+                        users,
+                        starter,
+                        clock,
+                        blocksOfSix());
+
+        assertThatThrownBy(() -> failing.join(b.getId(), code))
+                .isInstanceOf(IllegalStateException.class);
+
+        // 표식이 먼저 사라지면 그 틈에 방장이 줄에 서거나 방을 취소해도 되살아난 방과 어긋난다.
+        assertThat(pendingWhileRestoring).containsExactly(true, true);
+        assertThat(queue.isPending(a.getId())).isFalse();
+        assertThat(queue.isPending(b.getId())).isFalse();
+        assertThat(rooms.find(code)).isPresent();
     }
 
     @Test

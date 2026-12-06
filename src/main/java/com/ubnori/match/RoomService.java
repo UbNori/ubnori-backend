@@ -120,9 +120,13 @@ public class RoomService {
             started = starter.start(List.of(room.hostId(), guestId), GameMode.FRIENDLY);
         } catch (RuntimeException e) {
             log.warn("판을 만들지 못해 방을 되살린다: host={}, guest={}", room.hostId(), guestId, e);
-            clearPending(room.hostId(), guestId);
-            if (!rooms.restore(room)) {
-                log.warn("방을 되살리지 못했다: host={}", room.hostId());
+            // 표식을 지키는 동안 되살린다. 표식이 먼저 사라지면 그 틈에 방장이 줄에 서거나 취소해도 되살아난 방과 어긋난다.
+            try {
+                if (!rooms.restore(room)) {
+                    log.warn("방을 되살리지 못했다: host={}", room.hostId());
+                }
+            } finally {
+                clearPending(room.hostId(), guestId);
             }
             throw e;
         }

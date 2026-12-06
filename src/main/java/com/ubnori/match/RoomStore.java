@@ -61,9 +61,9 @@ class RoomStore {
                     Long.class);
 
     /**
-     * KEYS: 방, 손님의 판 기록, 손님의 줄 항목, 손님의 짝 확정 표식, 손님의 방장 키. ARGV: 손님, 표식 유효 시간(ms). 거절이면 [코드]만 돌려주고
-     * 아무것도 쓰지 않는다(0 없음, 4 자기 방, 2 판, 3 줄·표식, 5 손님에게 방이 있음). 통과하면 방과 방장 키를 지우고 두 사람에게 표식을 써서 [1, 방장,
-     * 만든 시각, 남은 시간(ms)].
+     * KEYS: 방, 손님의 판 기록, 손님의 줄 항목, 손님의 짝 확정 표식, 손님의 방장 키. ARGV: 손님, 표식 유효 시간(ms), 코드. 방장 키가 이 코드를
+     * 가리키지 않거나 방장에게 판·줄·표식이 있으면 방장이 그대로가 아니므로 0(없음)이다. 거절이면 [코드]만 돌려주고 아무것도 쓰지 않는다(0 없음, 4 자기 방, 2
+     * 판, 3 줄·표식, 5 손님에게 방이 있음). 통과하면 방과 방장 키를 지우고 두 사람에게 표식을 써서 [1, 방장, 만든 시각, 남은 시간(ms)].
      */
     private static final RedisScript<List> JOIN =
             RedisScript.of(
@@ -74,6 +74,12 @@ class RoomStore {
                     local host = redis.call('hget', KEYS[1], 'hostId')
                     if host == ARGV[1] then
                         return {4}
+                    end
+                    if redis.call('get', 'user:' .. host .. ':room') ~= ARGV[3]
+                            or redis.call('exists', 'user:' .. host .. ':game') == 1
+                            or redis.call('exists', 'match:entry:' .. host) == 1
+                            or redis.call('exists', 'match:pending:' .. host) == 1 then
+                        return {0}
                     end
                     if redis.call('exists', KEYS[2]) == 1 then
                         return {2}
@@ -266,7 +272,8 @@ class RoomStore {
                                 MatchQueue.pendingKey(guestId),
                                 hostKey(guestId)),
                         String.valueOf(guestId),
-                        String.valueOf(MatchQueue.PENDING_TTL_MS));
+                        String.valueOf(MatchQueue.PENDING_TTL_MS),
+                        code);
         if (result == null || result.isEmpty()) {
             throw new IllegalStateException("방에 들어오는 스크립트가 빈 값을 돌려줬다");
         }
