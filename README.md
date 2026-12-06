@@ -628,10 +628,12 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 | `DELETE /api/rooms/mine` | 내 방을 닫는다. 방이 없어도 오류가 아니다. **응답이 `MATCHED`면 취소가 늦어 이미 판이 시작된 것**이다 |
 
 ```json
-{"status":"NONE"}
-{"status":"OPEN","code":"K7M2QX","expiresInSeconds":583}
-{"status":"MATCHED","match":{"gameId":"…","mySeat":1,"opponent":{…}}}
+{"status":"NONE","code":null,"expiresInSeconds":null,"match":null}
+{"status":"OPEN","code":"K7M2QX","expiresInSeconds":583,"match":null}
+{"status":"MATCHED","code":null,"expiresInSeconds":null,"match":{"gameId":"…","mySeat":1,"opponent":{…}}}
 ```
+
+해당 없는 필드는 빠지지 않고 `null`로 온다.
 
 **`MATCH_FOUND`**는 빠른 대전과 같은 `/user/queue/match`로 오고, **`mode`**가 더해졌다(`QUICK` 또는 `FRIENDLY`, `firstSeat` 다음 자리). 방장과 입장한 사람 **둘 다**에게 간다.
 
