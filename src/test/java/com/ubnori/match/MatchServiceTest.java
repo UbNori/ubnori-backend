@@ -1,6 +1,7 @@
 package com.ubnori.match;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.game.state.ActiveGames;
+import com.ubnori.game.state.GameMode;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
 import com.ubnori.game.state.TestClock;
@@ -170,6 +172,22 @@ class MatchServiceTest {
     }
 
     @Test
+    void 빠른_대전으로_만든_판은_QUICK이다() {
+        User a = fixtures.member("a", schoolA, 1000);
+        User b = fixtures.member("b", schoolB, 1000);
+        stand(a);
+        stand(b);
+
+        service().matchOnce();
+
+        assertThat(found())
+                .hasSize(2)
+                .allSatisfy(e -> assertThat(e.mode()).isEqualTo(GameMode.QUICK));
+        GameSession session = games.get(found().get(0).match().gameId(), a.getId());
+        assertThat(session.mode()).isEqualTo(GameMode.QUICK);
+    }
+
+    @Test
     void 알림은_자리와_선공과_상대_정보가_서로_맞는다() {
         User a = fixtures.member("a", schoolA, 1000); // 마스코트 있는 학교
         User b = fixtures.member("b", schoolB, 1000); // 마스코트 없는 학교
@@ -303,7 +321,8 @@ class MatchServiceTest {
         Waiter wa = stand(a);
         Waiter wb = stand(b);
         GameSessionService broken = mock(GameSessionService.class);
-        when(broken.create(anyList(), anyInt())).thenThrow(new IllegalStateException("boom"));
+        when(broken.create(anyList(), anyInt(), any(GameMode.class)))
+                .thenThrow(new IllegalStateException("boom"));
         MatchService service =
                 new MatchService(
                         queue,
@@ -530,7 +549,7 @@ class MatchServiceTest {
                             return invocation.callRealMethod();
                         })
                 .when(slow)
-                .create(anyList(), anyInt());
+                .create(anyList(), anyInt(), any(GameMode.class));
         MatchService service =
                 new MatchService(
                         queue,
@@ -566,7 +585,7 @@ class MatchServiceTest {
                             return invocation.callRealMethod();
                         })
                 .when(slow)
-                .create(anyList(), anyInt());
+                .create(anyList(), anyInt(), any(GameMode.class));
         MatchService slowService =
                 new MatchService(
                         queue,
