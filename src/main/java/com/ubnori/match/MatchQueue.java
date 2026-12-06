@@ -28,7 +28,7 @@ class MatchQueue {
     static final String QUEUE = "match:queue";
 
     /** 짝 확정 표식의 유효 시간. 판을 만드는 데 걸리는 시간보다 훨씬 길게 두어 서버가 죽어도 사람이 영원히 막히지 않게 한다. */
-    private static final long PENDING_TTL_MS = 10_000;
+    static final long PENDING_TTL_MS = 10_000;
 
     /**
      * KEYS: 줄, 항목, 판 기록, 짝 확정 표식. ARGV: 회원 번호, MMR, 학교 번호, since(ms), 유효 시간(ms). 판 기록이나 표식이 있으면 서지
