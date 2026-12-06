@@ -72,6 +72,17 @@ class RoomStoreTest {
     }
 
     @Test
+    void 방_키와_방장_키는_같은_시간에_만료된다() {
+        rooms.create(HOST, "K7M2XQ", T0);
+
+        long roomMs = redis.getExpire(RoomStore.roomKey("K7M2XQ"), TimeUnit.MILLISECONDS);
+        long hostMs = redis.getExpire(RoomStore.hostKey(HOST), TimeUnit.MILLISECONDS);
+
+        assertThat(Math.abs(roomMs - hostMs)).isLessThan(2_000);
+        assertThat(hostMs).isLessThanOrEqualTo(properties.ttl().toMillis());
+    }
+
+    @Test
     void 같은_방장이_다시_만들면_이전_방이_사라진다() {
         rooms.create(HOST, "AAAAAA", T0);
 
