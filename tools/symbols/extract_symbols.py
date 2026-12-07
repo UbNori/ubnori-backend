@@ -3,7 +3,7 @@
 
     python3 extract_symbols.py <문서.docx> <출력 폴더> [--sql <마이그레이션 파일>]
 
-출력 폴더에는 <학교 공식 이름>.png(256×256, 투명 바탕), 눈으로 대조할 _check.png, 이름·약칭·색을 적은
+출력 폴더에는 <학교 공식 이름>.png(256×256, 투명 바탕, 256색), 눈으로 대조할 _check.png, 이름·약칭·색을 적은
 _schools.tsv가 생긴다. 심볼 파일은 레포에 커밋하지 않으므로 출력 폴더는 Git 작업 폴더 밖이어야 한다.
 
 문서에 없거나 새것으로 바꿀 심볼은 문서와 같은 폴더에 '<학교 공식 이름> 심볼.svg'(또는 .png)로 두면 그 파일을
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import unicodedata
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -145,6 +145,24 @@ def fit(picture):
     return canvas
 
 
+def compact(picture):
+    """용량을 줄이려고 RGBA 그림을 256색 팔레트로 바꾼다.
+
+    팔레트의 한 칸은 비슷한 색들의 평균이라 순백 바탕이 옅은 회색이 된다. 칸의 절반 이상이 한 색이면 그 색을 그대로 쓴다.
+    """
+    small = picture.quantize(256, method=Image.Quantize.FASTOCTREE)
+    originals = defaultdict(Counter)
+    for index, color in zip(small.getdata(), picture.getdata()):
+        originals[index][color] += 1
+    palette = small.getpalette("RGBA")
+    for index, colors in originals.items():
+        color, count = colors.most_common(1)[0]
+        if count * 2 >= colors.total():
+            palette[index * 4 : index * 4 + 4] = color
+    small.putpalette(palette, "RGBA")
+    return small
+
+
 def extra_symbols(folder):
     """폴더의 '<학교 이름> 심볼.svg|png' 파일. {학교 이름: 파일}."""
     found = {}
@@ -264,7 +282,7 @@ def main(argv=None):
     args.out.mkdir(parents=True, exist_ok=True)
     for school in schools:
         if school["image"] is not None:
-            school["image"].save(args.out / f"{school['name']}.png")
+            compact(school["image"]).save(args.out / f"{school['name']}.png", optimize=True)
     check_sheet(schools).save(args.out / "_check.png")
     (args.out / "_schools.tsv").write_text(
         "이름\t약칭\t색\t심볼\n"
