@@ -127,7 +127,7 @@
 ### Task 5: 문서, 실제 확인, 전체 테스트
 
 **Files:**
-- Modify: `README.md`(학교 API에 `symbolUrl`·심볼 경로·상한 300, "학교 데이터와 심볼" 절: `db/reference`, 도구 → 가져오기 순서, 심볼 끄는 법 `UPDATE university SET symbol_key = NULL WHERE name = ?`, 파일을 커밋하지 않는 규칙), 설계서(검증 결과 절 추가)
+- Modify: `README.md`(학교 API에 `symbolUrl`·심볼 경로·상한 300, "학교 데이터와 심볼" 절: `db/reference`, 도구 → 가져오기 순서, 심볼 끄는 법 `UPDATE university SET symbol_key = NULL WHERE name = ?`에 더해 **도구의 "심볼 없음" 목록(`has_symbol`)에도 그 학교를 넣는다**(그러지 않으면 다시 가져올 때 살아난다), 파일을 커밋하지 않는 규칙), 설계서(검증 결과 절 추가)
 
 - [ ] **Step 1: README 작성**
 - [ ] **Step 2: 실제 서버 확인** — compose를 띄우고 **임시 데이터베이스**(`ubnori_symbols`)를 만들어 `--spring.datasource.url`로 연결한다(기존 로컬 DB에 V7을 적용하지 않는다). `--ubnori.symbols.import-dir=<폴더>`로 실행 → 로그에 올림 138, 없는 이름 0, 거절 0. `GET /api/universities`가 139+샘플 3 = 142곳, `symbolUrl`이 있는 곳 138. 한 학교의 심볼을 받아 PNG 256×256인지 본다. 다시 실행해 그대로 138인지 본다. 끝나면 서버를 끄고 임시 DB와 올린 객체를 지운다.
