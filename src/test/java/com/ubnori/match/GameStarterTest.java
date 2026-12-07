@@ -129,6 +129,24 @@ class GameStarterTest {
     }
 
     @Test
+    void 상대_학교의_심볼_주소를_담는다() {
+        withMascot.changeSymbol("symbols/" + "b".repeat(64) + ".png");
+        University saved = universities.save(withMascot);
+        User a = fixtures.member("a", saved, 1000);
+        User b = fixtures.member("b", withoutMascot, 1000);
+
+        GameStarter.Started started =
+                starter().start(List.of(a.getId(), b.getId()), GameMode.QUICK);
+        gameIds.add(started.session().gameId());
+
+        assertThat(started.eventFor(b.getId()).match().opponent().university().symbolUrl())
+                .isEqualTo(saved.symbolUrl())
+                .isEqualTo("/api/universities/" + saved.getId() + "/symbol?v=bbbbbbbbbbbb");
+        assertThat(started.eventFor(a.getId()).match().opponent().university().symbolUrl())
+                .isNull();
+    }
+
+    @Test
     void 회원이_없으면_판을_만들지_않는다() {
         User a = fixtures.member("a", withMascot, 1000);
 

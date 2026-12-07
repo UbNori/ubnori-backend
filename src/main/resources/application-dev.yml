@@ -2,7 +2,7 @@
 spring:
   flyway:
     # 개발용 임시 학교 데이터(db/seed-sample)는 이 프로파일에서만 적용한다.
-    locations: classpath:db/migration,classpath:db/seed-sample
+    locations: classpath:db/migration,classpath:db/reference,classpath:db/seed-sample
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}

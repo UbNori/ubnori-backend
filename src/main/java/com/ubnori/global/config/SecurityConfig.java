@@ -4,6 +4,8 @@ import com.ubnori.global.security.AccountAccess;
 import com.ubnori.global.security.AccountAuthenticationConverter;
 import com.ubnori.global.security.RestAccessDeniedHandler;
 import com.ubnori.global.security.RestAuthenticationEntryPoint;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -18,6 +20,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 /**
  * 보안 설정. 요청의 {@code Authorization: Bearer <Access 토큰>}을 검증해 로그인 여부를 판단한다. 계정 상태별 접근 제어(#9)에서 이 설정에
@@ -44,7 +48,9 @@ public class SecurityConfig {
      * 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 조회 API, 그리고 웹소켓 접속. GET으로만 열려 있다. 브라우저는 웹소켓을 시작할 때 헤더(토큰)를 보낼 수
      * 없으므로 접속 자체는 열어 두고, 진짜 인증은 STOMP CONNECT 프레임에서 한다(realtime 패키지).
      */
-    private static final String[] PUBLIC_GET_PATHS = {"/api/universities", "/ws"};
+    private static final String[] PUBLIC_GET_PATHS = {
+        "/api/universities", "/api/universities/*/symbol", "/ws"
+    };
 
     /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
     private static final String[] ONBOARDING_PATHS = {"/api/verifications/**", "/api/consents/**"};
@@ -111,14 +117,20 @@ public class SecurityConfig {
      */
     private BearerTokenResolver bearerTokenResolver() {
         Set<String> publicPostPaths = Set.of(PUBLIC_AUTH_PATHS);
-        Set<String> publicGetPaths = Set.of(PUBLIC_GET_PATHS);
+        // GET 쪽은 경로에 *가 있어서, 위의 인가 규칙과 같은 방식(경로 패턴)으로 맞춰 본다.
+        List<RequestMatcher> publicGets =
+                Arrays.stream(PUBLIC_GET_PATHS)
+                        .<RequestMatcher>map(
+                                p ->
+                                        PathPatternRequestMatcher.withDefaults()
+                                                .matcher(HttpMethod.GET, p))
+                        .toList();
         DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
         return request -> {
             String path = request.getRequestURI();
             boolean isPublic =
                     (HttpMethod.POST.matches(request.getMethod()) && publicPostPaths.contains(path))
-                            || (HttpMethod.GET.matches(request.getMethod())
-                                    && publicGetPaths.contains(path));
+                            || publicGets.stream().anyMatch(m -> m.matches(request));
             return isPublic ? null : delegate.resolve(request);
         };
     }

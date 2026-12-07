@@ -33,3 +33,6 @@ bin/
 *.iws
 out/
 .superpowers/
+
+### Python ###
+__pycache__/
