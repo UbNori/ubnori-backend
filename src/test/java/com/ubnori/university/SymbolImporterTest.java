@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.global.storage.StorageProperties;
 import java.awt.image.BufferedImage;
+import java.awt.image.IndexColorModel;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -73,6 +74,20 @@ class SymbolImporterTest {
         return out.toByteArray();
     }
 
+    /** 추출 도구가 만드는 모양: 256색 팔레트에 투명색이 있는 256×256 PNG. */
+    private static byte[] palettePng() throws IOException {
+        byte[] red = {0, (byte) ThreadLocalRandom.current().nextInt()};
+        byte[] green = {0, 0};
+        byte[] blue = {0, 0};
+        byte[] alpha = {0, (byte) 255};
+        IndexColorModel colors = new IndexColorModel(8, 2, red, green, blue, alpha);
+        BufferedImage image = new BufferedImage(256, 256, BufferedImage.TYPE_BYTE_INDEXED, colors);
+        image.getRaster().setSample(128, 128, 0, 1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
     private byte[] put(String fileName, byte[] bytes) throws IOException {
         Files.write(dir.resolve(fileName), bytes);
         return bytes;
@@ -106,6 +121,19 @@ class SymbolImporterTest {
         assertThat(report.updated()).isEqualTo(1);
         assertThat(report.unchanged()).isZero();
         assertThat(report.unknown()).isEmpty();
+        assertThat(report.rejected()).isEmpty();
+        assertThat(symbolKey(university)).isEqualTo(keyOf(image));
+        assertThat(stored(keyOf(image))).isEqualTo(image);
+    }
+
+    @Test
+    void 투명색이_있는_256색_PNG도_올린다() throws Exception {
+        University university = school("팔레트대학교");
+        byte[] image = put("팔레트대학교.png", palettePng());
+
+        SymbolImporter.Report report = importer.importFrom(dir);
+
+        assertThat(report.updated()).isEqualTo(1);
         assertThat(report.rejected()).isEmpty();
         assertThat(symbolKey(university)).isEqualTo(keyOf(image));
         assertThat(stored(keyOf(image))).isEqualTo(image);
