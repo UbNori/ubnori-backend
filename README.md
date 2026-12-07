@@ -346,10 +346,45 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | GET | `/api/universities?query=` | 참여 학교 목록·검색. **로그인 없이** 부를 수 있다 |
+| GET | `/api/universities/{id}/symbol` | 학교 심볼 이미지(PNG). **로그인 없이** 부를 수 있다 |
 
-- 활성 학교만, 이름순, **최대 100개**. `query`가 있으면 이름이나 약칭에 들어간 학교만 찾는다 (영문은 대소문자 구분 없음, 최대 30자). `%`, `_` 는 와일드카드가 아니라 문자 그대로 찾는다.
-- 응답: `id`, `name`, `shortName`, `primaryColor`(#RRGGBB), `mascot`(`name`, `imageUrl`, `pieceSpriteUrl`). 마스코트를 아직 등록하지 않은 학교는 `mascot`이 `null`이다. 학교마다 마스코트가 여러 개(스킨)면 가장 먼저 등록한 것이 기본이다. 학교 이메일 도메인은 내보내지 않는다.
-- 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 API라서 만료된 `Authorization` 헤더가 붙어 있어도 읽지 않는다.
+- 활성 학교만, 이름순, **최대 300개**. `query`가 있으면 이름이나 약칭에 들어간 학교만 찾는다 (영문은 대소문자 구분 없음, 최대 30자). `%`, `_` 는 와일드카드가 아니라 문자 그대로 찾는다.
+- 응답: `id`, `name`, `shortName`, `primaryColor`(#RRGGBB), `symbolUrl`, `mascot`(`name`, `imageUrl`, `pieceSpriteUrl`). `symbolUrl`은 `/api/universities/{id}/symbol?v=…` 꼴의 **API 서버 기준 경로**이고 심볼이 없으면 `null`이다(심볼이 바뀌면 `v`가 바뀐다). 마스코트를 아직 등록하지 않은 학교는 `mascot`이 `null`이다. 학교마다 마스코트가 여러 개(스킨)면 가장 먼저 등록한 것이 기본이다. 학교 이메일 도메인은 내보내지 않는다.
+- 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 API라서 만료된 `Authorization` 헤더가 붙어 있어도 읽지 않는다. 심볼 이미지도 같다.
+- 심볼 응답은 `Content-Type: image/png`, `Cache-Control: public, max-age=86400`이다. 심볼이 없는 학교·없는 학교·저장소에 파일이 없는 경우는 404 `SYMBOL_NOT_FOUND`.
+
+### 학교 데이터와 심볼
+
+**학교 목록**(이름·약칭·대표 색, 139곳)은 `db/reference/V7__register_universities.sql`로 모든 환경에 들어간다. 이름은 '2026년 고등교육기관 주소록(2026.4.1.)'을 따른다. 테스트 DB에는 적용하지 않는다. **Flyway 버전 번호는 `db/migration`과 `db/reference`가 함께 쓴다.** 적용된 파일은 고치지 않고, 학교를 더하거나 바꿀 때는 새 번호의 파일을 만든다.
+
+**심볼 이미지는 레포에 커밋하지 않는다**(이 레포는 공개이고 학교 심볼은 대개 학교의 상표다). 원본 문서도 마찬가지다. 저장소(S3)에만 올린다.
+
+1. 문서에서 꺼낸다(macOS, `pip install pillow`). 출력 폴더는 Git 작업 폴더 밖의 **빈 폴더**여야 한다.
+
+```bash
+python3 tools/symbols/extract_symbols.py "<대학교 심볼 모음.docx>" <출력 폴더>
+```
+
+2. 서버를 한 번 띄워 올린다. 폴더의 `<학교 이름>.png`(256×256, 512KB 이하)를 올리고 학교에 심볼 키를 적는다. 몇 번을 실행해도 결과가 같고, 저장소를 비웠으면(S3Mock 컨테이너를 지운 경우 등) 다시 실행하면 된다. 로그의 `학교 심볼 가져오기:` 줄에 올린 수와, 짝이 없는 이름·거절한 파일이 나온다. 파일 이름이 한글이므로 서버의 로캘이 UTF-8이어야 한다.
+
+```bash
+./gradlew bootRun --args='--ubnori.symbols.import-dir=<출력 폴더의 절대 경로>'
+```
+
+도구의 테스트는 CI에 포함되지 않는다. 도구를 고치면 직접 돌린다.
+
+```bash
+python3 -m unittest discover -s tools/symbols
+```
+
+**학교가 심볼 사용 중단을 요청하면** 두 가지를 모두 한다. 하나만 하면 다음 가져오기에서 되살아난다.
+
+1. DB에서 끈다: `UPDATE university SET symbol_key = NULL WHERE name = '<학교 이름>';` — 목록의 `symbolUrl`이 `null`이 되고 이미지 경로는 404가 된다. 이미 받아 간 브라우저에는 최대 하루 남을 수 있다.
+2. `tools/symbols/extract_symbols.py`의 `NO_SYMBOL`에 학교 이름을 넣는다.
+
+저장소의 파일까지 지워 달라고 하면 끄기 전에 `symbol_key` 값을 적어 두고 그 객체를 지운다.
+
+배포 환경에서는 서버의 IAM 역할에 버킷의 `symbols/*`에 대한 `s3:GetObject`·`s3:PutObject` 권한이 있어야 한다.
 
 ### 개발용 임시 학교 데이터
 
@@ -357,8 +392,8 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 
 - 반복 실행 마이그레이션(`R__`)이라 파일을 고치면 다음 기동 때 다시 실행되고, 몇 번 실행해도 결과가 같다. 샘플 학교가 아닌 데이터는 건드리지 않는다.
 - 마스코트 이미지(`/mascots/sample-*.svg`)는 아직 없다. 프런트의 `public/mascots/`나 S3·CloudFront에 올려야 화면에 보인다.
-- **실제 참여 학교는 출시 전에 일반 마이그레이션(`db/migration/V{다음 번호}__...sql`)으로 등록한다.** 학교 목록 같은 기준 데이터는 모든 환경에 같이 들어가야 하기 때문이다.
-- 테스트는 이 샘플 없이 일반 마이그레이션만 적용한 DB로 돈다.
+- 실제 참여 학교는 `db/reference`에 있다(위의 "학교 데이터와 심볼"). 샘플 학교에는 심볼이 없다.
+- 테스트는 이 샘플과 실제 학교 없이 일반 마이그레이션만 적용한 DB로 돈다.
 
 ## 실시간 연결 (STOMP WebSocket)
 
@@ -561,12 +596,12 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 **`MATCH_FOUND`** (`/user/queue/match`, 그 사람의 연결에만. `MatchMessagesTest`가 글자 그대로 고정한다)
 
 ```json
-{"type":"MATCH_FOUND","gameId":"…","mySeat":0,"firstSeat":1,
- "opponent":{"nickname":"…","university":{"id":3,"name":"…","shortName":"…","primaryColor":"#…"},
+{"type":"MATCH_FOUND","gameId":"…","mySeat":0,"firstSeat":1,"mode":"QUICK",
+ "opponent":{"nickname":"…","university":{"id":3,"name":"…","shortName":"…","primaryColor":"#…","symbolUrl":"…"},
              "mascot":{"name":"…","imageUrl":"…","pieceSpriteUrl":"…"}}}
 ```
 
-학교에 마스코트가 아직 없으면 `mascot`은 `null`이다.
+학교에 심볼이 없으면 `symbolUrl`이, 마스코트가 아직 없으면 `mascot`이 `null`이다.
 
 **클라이언트 순서 (중요)**
 
