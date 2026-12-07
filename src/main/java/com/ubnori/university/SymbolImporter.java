@@ -48,10 +48,16 @@ public class SymbolImporter {
      *
      * @param updated 심볼이 새로 붙었거나 바뀐 학교 수
      * @param unchanged 이미 같은 심볼이던 학교 수
+     * @param blocked 사용을 차단해 올리지 않은 학교 이름
      * @param unknown 파일 이름에 해당하는 학교가 없는 이름
      * @param rejected 256×256 PNG(512KB 이하)가 아니라 올리지 않은 파일 이름
      */
-    public record Report(int updated, int unchanged, List<String> unknown, List<String> rejected) {}
+    public record Report(
+            int updated,
+            int unchanged,
+            List<String> blocked,
+            List<String> unknown,
+            List<String> rejected) {}
 
     public Report importFrom(Path dir) {
         if (!Files.isDirectory(dir)) {
@@ -59,6 +65,7 @@ public class SymbolImporter {
         }
         int updated = 0;
         int unchanged = 0;
+        List<String> blocked = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
         List<String> rejected = new ArrayList<>();
         for (Path file : filesIn(dir)) {
@@ -74,6 +81,10 @@ public class SymbolImporter {
                 unknown.add(schoolNameOf(fileName));
                 continue;
             }
+            if (university.isSymbolBlocked()) {
+                blocked.add(university.getName());
+                continue;
+            }
             String key = "symbols/" + sha256(image) + ".png";
             // 키가 같아도 올린다. 저장소가 비워졌거나 새로 만든 환경이면 파일만 없을 수 있다.
             s3.putObject(
@@ -87,7 +98,12 @@ public class SymbolImporter {
             universityRepository.save(university);
             updated++;
         }
-        return new Report(updated, unchanged, List.copyOf(unknown), List.copyOf(rejected));
+        return new Report(
+                updated,
+                unchanged,
+                List.copyOf(blocked),
+                List.copyOf(unknown),
+                List.copyOf(rejected));
     }
 
     /** 확장자를 떼고 자모를 합친다(NFC). macOS에서 만든 파일 이름은 자모가 풀려 있을 수 있다. */

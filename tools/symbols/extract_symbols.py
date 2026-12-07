@@ -40,9 +40,6 @@ NATIONAL = {"공주", "군산", "금오공과", "목포", "목포해양", "부�
 CLOSED = {"강릉원주대학교"}
 RENAMED = {"안동대학교": "국립경국대학교"}
 
-# 심볼을 쓰지 않는 학교. 학교가 사용 중단을 요청하면 여기에 넣는다(그러지 않으면 다시 가져올 때 살아난다).
-NO_SYMBOL: set[str] = set()
-
 SHORT_NAMES = {
     "한국외국어대학교": "한국외대",
     "부산외국어대학교": "부산외대",
@@ -102,10 +99,6 @@ def official_name(name):
     if name.removesuffix("대학교") in NATIONAL:
         return "국립" + name
     return name
-
-
-def has_symbol(official):
-    return official not in NO_SYMBOL
 
 
 def short_name(official):
@@ -246,7 +239,7 @@ def read_schools(docx):
                     "name": name,
                     "short": short_name(name),
                     "color": DEFAULT_COLOR if picture is None else school_color(picture),
-                    "image": fit(picture) if picture is not None and has_symbol(name) else None,
+                    "image": None if picture is None else fit(picture),
                     "extra": name in extras,
                 }
             )

@@ -8,7 +8,6 @@ import unicodedata
 import unittest
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -70,7 +69,6 @@ class NameTest(unittest.TestCase):
         self.assertIsNone(tool.official_name("강릉원주대학교"))
         self.assertEqual(tool.official_name("안동대학교"), "국립경국대학교")
         self.assertEqual(tool.official_name("순천향대학교"), "순천향대학교")
-        self.assertTrue(tool.has_symbol("서울대학교"))
 
     def test_short_name(self):
         expected = {
@@ -199,11 +197,6 @@ class ExtraSymbolTest(unittest.TestCase):
         (self.folder / "국립경국대학교 심볼.svg").write_text("<svg/>")
         with self.assertRaises(ValueError):
             tool.read_schools(self.docx)
-
-    def test_school_that_asked_to_stop_stays_without_symbol(self):
-        self.put("국립경국대학교 심볼.png")
-        with mock.patch.object(tool, "NO_SYMBOL", {"국립경국대학교"}):
-            self.assertIsNone(self.school("국립경국대학교")["image"])
 
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert 없음")
     def test_svg_is_rendered(self):

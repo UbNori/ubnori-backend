@@ -25,7 +25,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 /** 폴더의 심볼을 저장소에 올리고 학교에 키를 적는 것을 실제 MySQL·S3Mock으로 확인한다. */
 @Import(TestcontainersConfiguration.class)
@@ -36,6 +38,7 @@ class SymbolImporterTest {
     @Autowired UniversityRepository universities;
     @Autowired S3Client s3;
     @Autowired StorageProperties storage;
+    @Autowired JdbcTemplate jdbc;
 
     @TempDir Path dir;
 
@@ -187,6 +190,25 @@ class SymbolImporterTest {
         assertThat(report.rejected())
                 .containsExactlyInAnyOrder("글자대학교.png", "작은대학교.png", "큰대학교.png", "메모.txt");
         assertThat(symbolKey(university)).isEqualTo(keyOf(image));
+    }
+
+    /** 예전에 꺼낸 폴더를 다시 가져와도, 사용 중단을 요청한 학교의 심볼은 되살아나지 않는다. */
+    @Test
+    void 차단한_학교는_올리지_않고_blocked에_남는다() throws Exception {
+        University university = school("중단대학교");
+        byte[] first = put("중단대학교.png", png(256));
+        importer.importFrom(dir);
+        jdbc.update("UPDATE university SET symbol_blocked = TRUE WHERE name = '중단대학교'");
+        byte[] second = put("중단대학교.png", png(256));
+
+        SymbolImporter.Report report = importer.importFrom(dir);
+
+        assertThat(report.blocked()).containsExactly("중단대학교");
+        assertThat(report.updated()).isZero();
+        assertThat(report.unchanged()).isZero();
+        assertThat(symbolKey(university)).isEqualTo(keyOf(first));
+        assertThatThrownBy(() -> stored(keyOf(second))).isInstanceOf(NoSuchKeyException.class);
+        assertThat(universities.findById(university.getId()).orElseThrow().symbolUrl()).isNull();
     }
 
     @Test

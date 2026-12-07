@@ -351,7 +351,7 @@ DB의 시각(`LocalDateTime`)은 **서버 JVM의 시간대와 상관없이 서�
 - 활성 학교만, 이름순, **최대 300개**. `query`가 있으면 이름이나 약칭에 들어간 학교만 찾는다 (영문은 대소문자 구분 없음, 최대 30자). `%`, `_` 는 와일드카드가 아니라 문자 그대로 찾는다.
 - 응답: `id`, `name`, `shortName`, `primaryColor`(#RRGGBB), `symbolUrl`, `mascot`(`name`, `imageUrl`, `pieceSpriteUrl`). `symbolUrl`은 `/api/universities/{id}/symbol?v=…` 꼴의 **API 서버 기준 경로**이고 심볼이 없으면 `null`이다(심볼이 바뀌면 `v`가 바뀐다). 마스코트를 아직 등록하지 않은 학교는 `mascot`이 `null`이다. 학교마다 마스코트가 여러 개(스킨)면 가장 먼저 등록한 것이 기본이다. 학교 이메일 도메인은 내보내지 않는다.
 - 로그인 전 화면(랜딩, 온보딩의 학교 검색)이 부르는 API라서 만료된 `Authorization` 헤더가 붙어 있어도 읽지 않는다. 심볼 이미지도 같다.
-- 심볼 응답은 `Content-Type: image/png`, `Cache-Control: public, max-age=86400`이다. 심볼이 없는 학교·없는 학교·저장소에 파일이 없는 경우는 404 `SYMBOL_NOT_FOUND`.
+- 심볼 응답은 `Content-Type: image/png`, `Cache-Control: public, max-age=86400`이다. 심볼이 없거나 차단한 학교·없는 학교·저장소에 파일이 없는 경우는 404 `SYMBOL_NOT_FOUND`.
 
 ### 학교 데이터와 심볼
 
@@ -377,12 +377,16 @@ python3 tools/symbols/extract_symbols.py "<대학교 심볼 모음.docx>" <출�
 python3 -m unittest discover -s tools/symbols
 ```
 
-**학교가 심볼 사용 중단을 요청하면** 두 가지를 모두 한다. 하나만 하면 다음 가져오기에서 되살아난다.
+**학교가 심볼 사용 중단을 요청하면** DB에서 그 학교를 차단한다.
 
-1. DB에서 끈다: `UPDATE university SET symbol_key = NULL WHERE name = '<학교 이름>';` — 목록의 `symbolUrl`이 `null`이 되고 이미지 경로는 404가 된다. 이미 받아 간 브라우저에는 최대 하루 남을 수 있다.
-2. `tools/symbols/extract_symbols.py`의 `NO_SYMBOL`에 학교 이름을 넣는다.
+```sql
+UPDATE university SET symbol_blocked = TRUE WHERE name = '<학교 이름>';
+```
 
-저장소의 파일까지 지워 달라고 하면 끄기 전에 `symbol_key` 값을 적어 두고 그 객체를 지운다.
+- 목록과 대전 상대 정보의 `symbolUrl`이 `null`이 되고 이미지 경로는 404가 된다. 이미 이미지를 받아 간 브라우저에는 최대 하루 남을 수 있다.
+- 가져오기는 이 학교를 올리지 않고 로그의 `차단한 학교`에 이름을 남긴다. 예전에 꺼낸 폴더를 다시 가져와도 되살아나지 않는다.
+- 다시 쓰게 되면 `FALSE`로 되돌린다.
+- 저장소의 파일까지 지워 달라고 하면 `symbol_key` 값의 객체를 지운다.
 
 배포 환경에서는 서버의 IAM 역할에 버킷의 `symbols/*`에 대한 `s3:GetObject`·`s3:PutObject` 권한이 있어야 한다.
 

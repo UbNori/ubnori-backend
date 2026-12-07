@@ -29,9 +29,10 @@ class SymbolImportRunner implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         SymbolImporter.Report report = importer.importFrom(dir);
         log.info(
-                "학교 심볼 가져오기: 올림 {}, 그대로 {}, 없는 학교 이름 {}, 거절한 파일 {}",
+                "학교 심볼 가져오기: 올림 {}, 그대로 {}, 차단한 학교 {}, 없는 학교 이름 {}, 거절한 파일 {}",
                 report.updated(),
                 report.unchanged(),
+                report.blocked(),
                 report.unknown(),
                 report.rejected());
     }

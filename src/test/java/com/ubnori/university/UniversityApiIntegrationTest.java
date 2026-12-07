@@ -174,6 +174,18 @@ class UniversityApiIntegrationTest {
     }
 
     @Test
+    void 심볼을_차단한_학교는_키가_있어도_symbolUrl이_null이다() throws Exception {
+        University blocked = school("차단대학교", "차단", "#111111", true);
+        blocked.changeSymbol("symbols/" + "c".repeat(64) + ".png");
+        em.flush();
+        // 운영자가 쓰는 SQL 그대로(README)
+        em.createNativeQuery("UPDATE university SET symbol_blocked = TRUE WHERE name = '차단대학교'")
+                .executeUpdate();
+
+        list(null).andExpect(jsonPath("$.data[0].symbolUrl").value(nullValue()));
+    }
+
+    @Test
     void 결과는_최대_300개까지만_준다() throws Exception {
         for (int i = 0; i < 301; i++) {
             school("대량%03d대학교".formatted(i), "대량" + i, "#111111", true);

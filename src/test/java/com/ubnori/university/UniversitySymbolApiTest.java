@@ -107,6 +107,18 @@ class UniversitySymbolApiTest {
     }
 
     @Test
+    void 차단한_학교의_심볼은_파일이_있어도_404다() throws Exception {
+        University university = schoolWithStoredSymbol();
+        em.createNativeQuery("UPDATE university SET symbol_blocked = TRUE WHERE id = :id")
+                .setParameter("id", university.getId())
+                .executeUpdate();
+
+        mvc.perform(get("/api/universities/{id}/symbol", university.getId()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("SYMBOL_NOT_FOUND"));
+    }
+
+    @Test
     void GET이_아니면_공개가_아니다() throws Exception {
         mvc.perform(post("/api/universities/{id}/symbol", 1)).andExpect(status().isUnauthorized());
     }
