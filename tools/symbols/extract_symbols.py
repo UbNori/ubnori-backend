@@ -6,13 +6,19 @@
 출력 폴더에는 <학교 공식 이름>.png(256×256, 투명 바탕), 눈으로 대조할 _check.png, 이름·약칭·색을 적은
 _schools.tsv가 생긴다. 심볼 파일은 레포에 커밋하지 않으므로 출력 폴더는 Git 작업 폴더 밖이어야 한다.
 
+문서에 없거나 새것으로 바꿀 심볼은 문서와 같은 폴더에 '<학교 공식 이름> 심볼.svg'(또는 .png)로 두면 그 파일을
+쓴다. SVG를 읽으려면 rsvg-convert가 필요하다(brew install librsvg).
+
 --sql은 처음 등록 마이그레이션을 만들 때만 쓴다. 이미 적용된 마이그레이션 파일은 다시 만들지 않는다.
 """
 
 import argparse
 import colorsys
 import io
+import shutil
+import subprocess
 import sys
+import unicodedata
 import zipfile
 from collections import defaultdict
 from pathlib import Path
@@ -35,7 +41,7 @@ CLOSED = {"강릉원주대학교"}
 RENAMED = {"안동대학교": "국립경국대학교"}
 
 # 심볼을 쓰지 않는 학교. 학교가 사용 중단을 요청하면 여기에 넣는다(그러지 않으면 다시 가져올 때 살아난다).
-NO_SYMBOL = {"국립경국대학교"}  # 문서의 것은 이름이 바뀌기 전의 심볼이다.
+NO_SYMBOL: set[str] = set()
 
 SHORT_NAMES = {
     "한국외국어대학교": "한국외대",
@@ -146,6 +152,32 @@ def fit(picture):
     return canvas
 
 
+def extra_symbols(folder):
+    """폴더의 '<학교 이름> 심볼.svg|png' 파일. {학교 이름: 파일}."""
+    found = {}
+    for path in sorted(folder.iterdir()):
+        stem = unicodedata.normalize("NFC", path.stem)  # macOS의 파일 이름은 자모가 풀려 있을 수 있다
+        if path.suffix.lower() not in (".svg", ".png") or not stem.endswith(" 심볼"):
+            continue
+        name = stem.removesuffix(" 심볼")
+        if name in found:
+            raise ValueError(f"한 학교의 심볼 파일이 둘입니다: {found[name].name}, {path.name}")
+        found[name] = path
+    return found
+
+
+def load_picture(path):
+    if path.suffix.lower() != ".svg":
+        picture = Image.open(path)
+    else:
+        if shutil.which("rsvg-convert") is None:
+            raise ValueError(f"SVG를 읽으려면 rsvg-convert가 필요합니다(brew install librsvg): {path.name}")
+        command = ["rsvg-convert", "--width=1024", "--height=1024", "--keep-aspect-ratio", str(path)]
+        picture = Image.open(io.BytesIO(subprocess.run(command, check=True, capture_output=True).stdout))
+    picture.load()
+    return picture
+
+
 def ensure_outside_git(path):
     for folder in [path.resolve(), *path.resolve().parents]:
         if (folder / ".git").exists():
@@ -192,6 +224,7 @@ def migration(schools):
 
 
 def read_schools(docx):
+    extras = extra_symbols(docx.resolve().parent)
     with zipfile.ZipFile(docx) as archive:
         pairs = pair(archive.read("word/document.xml"), archive.read("word/_rels/document.xml.rels"))
         if len(pairs) != EXPECTED_PAIRS:
@@ -201,19 +234,27 @@ def read_schools(docx):
             name = official_name(raw)
             if name is None:
                 continue
-            picture = Image.open(io.BytesIO(archive.read(path)))
-            picture.load()
+            if name in extras:
+                picture = load_picture(extras[name])
+            elif raw in RENAMED:
+                picture = None  # 문서의 것은 이름이 바뀌기 전의 심볼이라 그림도 색도 쓰지 않는다
+            else:
+                picture = Image.open(io.BytesIO(archive.read(path)))
+                picture.load()
             schools.append(
                 {
                     "name": name,
                     "short": short_name(name),
-                    # 이름이 바뀐 학교는 옛 심볼의 색을 쓰지 않는다.
-                    "color": DEFAULT_COLOR if raw in RENAMED else school_color(picture),
-                    "image": fit(picture) if has_symbol(name) else None,
+                    "color": DEFAULT_COLOR if picture is None else school_color(picture),
+                    "image": fit(picture) if picture is not None and has_symbol(name) else None,
+                    "extra": name in extras,
                 }
             )
-    if len({s["name"] for s in schools}) != len(schools):
+    names = {s["name"] for s in schools}
+    if len(names) != len(schools):
         raise ValueError("같은 이름의 학교가 두 번 있습니다.")
+    if unknown := sorted(set(extras) - names):
+        raise ValueError(f"심볼 파일의 학교가 목록에 없습니다: {unknown}")
     return sorted(schools, key=lambda s: s["name"])
 
 
@@ -243,6 +284,8 @@ def main(argv=None):
         args.sql.parent.mkdir(parents=True, exist_ok=True)
         args.sql.write_text(migration(schools), encoding="utf-8")
     print(f"학교 {len(schools)}곳, 심볼 {sum(s['image'] is not None for s in schools)}개 → {args.out}")
+    if extras := [s["name"] for s in schools if s["extra"]]:
+        print(f"따로 둔 파일을 쓴 학교: {', '.join(extras)}")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,14 @@
 """extract_symbols의 단위 테스트. 문서와 그림은 테스트가 만든다(실제 심볼은 레포에 두지 않는다)."""
 
+import io
+import shutil
 import subprocess
 import tempfile
+import unicodedata
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -65,7 +70,6 @@ class NameTest(unittest.TestCase):
         self.assertIsNone(tool.official_name("강릉원주대학교"))
         self.assertEqual(tool.official_name("안동대학교"), "국립경국대학교")
         self.assertEqual(tool.official_name("순천향대학교"), "순천향대학교")
-        self.assertFalse(tool.has_symbol("국립경국대학교"))
         self.assertTrue(tool.has_symbol("서울대학교"))
 
     def test_short_name(self):
@@ -128,6 +132,87 @@ class ColorTest(unittest.TestCase):
         picture = canvas(((0, 0, 0), 30), ((128, 128, 128), 30))
         picture.paste((255, 0, 0, 0), (60, 0, 100, 100))  # 투명한 빨강은 보이지 않으므로 세지 않는다
         self.assertEqual(tool.school_color(picture), "#1F2A44")
+
+
+def png_bytes(color):
+    out = io.BytesIO()
+    Image.new("RGBA", (40, 40), color).save(out, "PNG")
+    return out.getvalue()
+
+
+def synthetic_docx(folder):
+    """학교 140곳(안동대·강릉원주대 포함)이 든 문서. 그림은 모두 빨간 네모다."""
+    names = ["안동대학교", "강릉원주대학교"] + [f"학교{i}대학교" for i in range(138)]
+    parts = []
+    for i, name in enumerate(names):
+        parts += [image(f"r{i}"), text(name)]
+    path = Path(folder) / "문서.docx"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", document(*parts))
+        archive.writestr("word/_rels/document.xml.rels", rels(len(names)))
+        for i in range(len(names)):
+            archive.writestr(f"word/media/image{i}.png", png_bytes((200, 0, 0, 255)))
+    return path
+
+
+class ExtraSymbolTest(unittest.TestCase):
+    """문서 옆에 '<학교 이름> 심볼.svg|png'를 두면 그 학교는 그 파일을 쓴다."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.docx = synthetic_docx(self.folder)
+
+    def school(self, name):
+        return next(s for s in tool.read_schools(self.docx) if s["name"] == name)
+
+    def put(self, file_name, color=(0, 120, 0, 255)):
+        (self.folder / file_name).write_bytes(png_bytes(color))
+
+    def test_renamed_school_never_gets_the_old_symbol_from_the_document(self):
+        school = self.school("국립경국대학교")
+        self.assertIsNone(school["image"])
+        self.assertEqual(school["color"], "#1F2A44")
+
+    def test_file_beside_the_document_supplies_symbol_and_color(self):
+        self.put("국립경국대학교 심볼.png")
+        school = self.school("국립경국대학교")
+        self.assertEqual(school["image"].getpixel((128, 128)), (0, 120, 0, 255))
+        self.assertEqual(school["color"], "#007800")
+
+    def test_file_name_with_decomposed_letters_is_recognised(self):
+        self.put(unicodedata.normalize("NFD", "국립경국대학교 심볼.png"))
+        self.assertIsNotNone(self.school("국립경국대학교")["image"])
+
+    def test_file_replaces_the_symbol_of_the_document(self):
+        self.put("학교0대학교 심볼.png")
+        self.assertEqual(self.school("학교0대학교")["color"], "#007800")
+
+    def test_unknown_school_name_fails(self):
+        self.put("국립경국대 심볼.png")
+        with self.assertRaises(ValueError):
+            tool.read_schools(self.docx)
+
+    def test_two_files_for_one_school_fail(self):
+        self.put("국립경국대학교 심볼.png")
+        (self.folder / "국립경국대학교 심볼.svg").write_text("<svg/>")
+        with self.assertRaises(ValueError):
+            tool.read_schools(self.docx)
+
+    def test_school_that_asked_to_stop_stays_without_symbol(self):
+        self.put("국립경국대학교 심볼.png")
+        with mock.patch.object(tool, "NO_SYMBOL", {"국립경국대학교"}):
+            self.assertIsNone(self.school("국립경국대학교")["image"])
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert 없음")
+    def test_svg_is_rendered(self):
+        (self.folder / "국립경국대학교 심볼.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+            '<rect width="10" height="10" fill="#007800"/></svg>'
+        )
+        school = self.school("국립경국대학교")
+        self.assertEqual(school["image"].getpixel((128, 128)), (0, 120, 0, 255))
 
 
 class OutputTest(unittest.TestCase):
