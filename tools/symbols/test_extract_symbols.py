@@ -1,6 +1,8 @@
 """extract_symbols의 단위 테스트. 문서와 그림은 테스트가 만든다(실제 심볼은 레포에 두지 않는다)."""
 
+import contextlib
 import io
+import random
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +10,7 @@ import unicodedata
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -222,9 +225,68 @@ class OutputTest(unittest.TestCase):
                 tool.ensure_empty(Path(tmp))
             tool.ensure_empty(Path(tmp) / "new")
 
+    def test_main_writes_palette_pngs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            sheet = Image.new("RGB", (1, 1))  # 대조 그림의 글꼴은 macOS에만 있다
+            with mock.patch.object(tool, "check_sheet", return_value=sheet), contextlib.redirect_stdout(io.StringIO()):
+                tool.main([str(synthetic_docx(tmp)), str(out)])
+            with Image.open(out / "학교0대학교.png") as symbol:
+                self.assertEqual((symbol.mode, symbol.size), ("P", (256, 256)))
+
     def test_allows_output_outside_git(self):
         with tempfile.TemporaryDirectory() as tmp:
             tool.ensure_outside_git(Path(tmp) / "out")
+
+
+def saved_png(picture):
+    out = io.BytesIO()
+    picture.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def noise(seed):
+    """점마다 색이 다른 256×256 그림."""
+    values = random.Random(seed)
+    return Image.frombytes("RGBA", (256, 256), values.randbytes(256 * 256 * 4))
+
+
+class CompactTest(unittest.TestCase):
+    def test_result_is_a_palette_image_with_at_most_256_colors(self):
+        picture = noise(1)
+
+        small = tool.compact(picture)
+
+        self.assertEqual((small.mode, small.size), ("P", (256, 256)))
+        self.assertLessEqual(len(small.convert("RGBA").getcolors(70000)), 256)
+        self.assertLess(len(saved_png(small)), len(saved_png(picture)) / 2)
+
+    def test_wide_flat_colors_stay_exact(self):
+        # 팔레트로 바꾸면 비슷한 색이 평균 나므로, 넓은 순백 면이 옅은 회색이 되기 쉽다.
+        picture = Image.new("RGBA", (256, 256), (255, 255, 255, 0))
+        draw = ImageDraw.Draw(picture)
+        draw.rectangle([64, 0, 191, 255], fill=(255, 255, 255, 255))
+        draw.rectangle([192, 0, 255, 255], fill=(0, 51, 153, 255))
+        for i in range(2000):  # 순백·남색에 아주 가까운 가장자리 점들
+            shade = i % 5
+            draw.point((64 + i % 128, i // 128), fill=(250 + shade, 250 + shade, 250 + shade, 255))
+            draw.point((192 + i % 64, i // 64), fill=(1 + shade, 52 + shade, 154 + shade, 255))
+
+        small = tool.compact(picture).convert("RGBA")
+
+        self.assertEqual(small.getpixel((128, 200)), (255, 255, 255, 255))
+        self.assertEqual(small.getpixel((220, 200)), (0, 51, 153, 255))
+        self.assertEqual(small.getpixel((10, 200))[3], 0)
+
+    def test_few_colors_are_unchanged(self):
+        picture = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+        picture.paste((200, 0, 0, 255), (0, 0, 128, 256))
+        picture.paste((0, 120, 0, 128), (128, 0, 192, 256))
+
+        self.assertEqual(tool.compact(picture).convert("RGBA").tobytes(), picture.tobytes())
+
+    def test_same_picture_gives_the_same_bytes(self):
+        self.assertEqual(saved_png(tool.compact(noise(2))), saved_png(tool.compact(noise(2))))
 
 
 class FitTest(unittest.TestCase):
