@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UniversityService {
 
     /** 참여 학교가 이보다 많아지면 페이지 처리를 도입한다. */
-    static final int MAX_RESULTS = 100;
+    static final int MAX_RESULTS = 300;
 
     private final UniversityRepository universityRepository;
     private final MascotRepository mascotRepository;

@@ -26,7 +26,12 @@ class MatchMessagesTest {
                         0,
                         new MatchView.Opponent(
                                 "상대닉",
-                                new MatchView.School(3L, "서울대학교", "서울대", "#112233"),
+                                new MatchView.School(
+                                        3L,
+                                        "서울대학교",
+                                        "서울대",
+                                        "#112233",
+                                        "/api/universities/3/symbol?v=abc"),
                                 mascot)),
                 1,
                 mode);
@@ -45,7 +50,8 @@ class MatchMessagesTest {
                 .isEqualTo(
                         "{\"type\":\"MATCH_FOUND\",\"gameId\":\"g1\",\"mySeat\":0,\"firstSeat\":1,"
                                 + "\"mode\":\"QUICK\",\"opponent\":{\"nickname\":\"상대닉\",\"university\":{\"id\":3,"
-                                + "\"name\":\"서울대학교\",\"shortName\":\"서울대\",\"primaryColor\":\"#112233\"},"
+                                + "\"name\":\"서울대학교\",\"shortName\":\"서울대\",\"primaryColor\":\"#112233\","
+                                + "\"symbolUrl\":\"/api/universities/3/symbol?v=abc\"},"
                                 + "\"mascot\":{\"name\":\"수리\",\"imageUrl\":\"https://i/m.png\","
                                 + "\"pieceSpriteUrl\":\"https://i/p.png\"}}}");
     }

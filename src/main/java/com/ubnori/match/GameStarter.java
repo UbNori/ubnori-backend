@@ -149,7 +149,8 @@ class GameStarter {
                                 school.getId(),
                                 school.getName(),
                                 school.getShortName(),
-                                school.getPrimaryColor()),
+                                school.getPrimaryColor(),
+                                school.symbolUrl()),
                 mascot == null ? null : MascotResponse.from(mascot));
     }
 }

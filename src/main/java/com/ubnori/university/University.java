@@ -37,6 +37,10 @@ public class University extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean active;
 
+    /** 저장소의 심볼 객체 키(symbols/{SHA-256}.png). 심볼이 없으면 null. */
+    @Column(length = 100)
+    private String symbolKey;
+
     @Builder
     private University(
             String name, String shortName, String domain, String primaryColor, boolean active) {
@@ -45,5 +49,19 @@ public class University extends BaseTimeEntity {
         this.domain = domain;
         this.primaryColor = primaryColor;
         this.active = active;
+    }
+
+    /** 심볼 객체를 바꾼다. null이면 심볼을 끈다. */
+    public void changeSymbol(String key) {
+        this.symbolKey = key;
+    }
+
+    /** 심볼 이미지 주소. 내용이 바뀌면 주소도 바뀌어 캐시가 새로 받는다. 심볼이 없으면 null. */
+    public String symbolUrl() {
+        if (symbolKey == null) {
+            return null;
+        }
+        String hash = symbolKey.substring(symbolKey.indexOf('/') + 1);
+        return "/api/universities/%d/symbol?v=%s".formatted(id, hash.substring(0, 12));
     }
 }

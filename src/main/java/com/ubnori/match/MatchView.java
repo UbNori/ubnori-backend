@@ -14,5 +14,7 @@ public record MatchView(String gameId, int mySeat, Opponent opponent) {
     /** 상대. {@code mascot}은 학교에 마스코트가 아직 없으면 null이다. */
     public record Opponent(String nickname, School university, MascotResponse mascot) {}
 
-    public record School(Long id, String name, String shortName, String primaryColor) {}
+    /** 상대의 학교. {@code symbolUrl}은 학교에 심볼이 없으면 null이다. */
+    public record School(
+            Long id, String name, String shortName, String primaryColor, String symbolUrl) {}
 }

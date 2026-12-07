@@ -23,7 +23,7 @@ public class UniversityController {
 
     @Operation(
             summary = "참여 학교 목록·검색",
-            description = "로그인 없이 부를 수 있다. 이름·약칭에 검색어가 들어간 학교를 이름순으로 최대 100개 돌려준다. 검색어가 없으면 전체.")
+            description = "로그인 없이 부를 수 있다. 이름·약칭에 검색어가 들어간 학교를 이름순으로 최대 300개 돌려준다. 검색어가 없으면 전체.")
     @SecurityRequirements
     @GetMapping
     public ApiResponse<List<UniversityResponse>> search(

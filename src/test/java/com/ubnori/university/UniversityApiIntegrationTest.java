@@ -157,13 +157,30 @@ class UniversityApiIntegrationTest {
     }
 
     @Test
-    void 결과는_최대_100개까지만_준다() throws Exception {
-        for (int i = 0; i < 101; i++) {
+    void 심볼이_있으면_symbolUrl이_오고_없으면_null이다() throws Exception {
+        University with = school("가심볼대학교", "가심볼", "#111111", true);
+        school("나심볼대학교", "나심볼", "#222222", true);
+        with.changeSymbol("symbols/" + "a".repeat(64) + ".png");
+
+        list(null)
+                .andExpect(
+                        jsonPath("$.data[0].symbolUrl")
+                                .value(
+                                        "/api/universities/"
+                                                + with.getId()
+                                                + "/symbol?v=aaaaaaaaaaaa"))
+                .andExpect(jsonPath("$.data[?(@.name=='나심볼대학교')].symbolUrl", contains(nullValue())))
+                .andExpect(jsonPath("$.data[0].symbolKey").doesNotExist());
+    }
+
+    @Test
+    void 결과는_최대_300개까지만_준다() throws Exception {
+        for (int i = 0; i < 301; i++) {
             school("대량%03d대학교".formatted(i), "대량" + i, "#111111", true);
         }
 
-        list(null).andExpect(jsonPath("$.data", hasSize(100)));
-        list("대량").andExpect(jsonPath("$.data", hasSize(100)));
+        list(null).andExpect(jsonPath("$.data", hasSize(300)));
+        list("대량").andExpect(jsonPath("$.data", hasSize(300)));
     }
 
     @Test
