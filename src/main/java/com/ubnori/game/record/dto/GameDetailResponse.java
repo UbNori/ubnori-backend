@@ -25,12 +25,16 @@ public record GameDetailResponse(
         List<Player> players,
         List<Move> moves) {
 
+    /**
+     * @param mmrDelta 이 판의 MMR 증감. 점수에 넣지 않은 판이면 null
+     */
     public record Player(
             int seat,
             String nickname,
             GameSchool university,
             int finishedPieces,
-            GameResult result) {}
+            GameResult result,
+            Integer mmrDelta) {}
 
     /**
      * @param type {@code THROW} 또는 {@code MOVE}
