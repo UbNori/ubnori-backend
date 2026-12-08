@@ -9,7 +9,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param activeTtl 진행 중인 게임을 마지막 행동 뒤 얼마나 보관하는지. 행동할 때마다 다시 센다. 버려진 게임이 Redis에 영원히 남지 않게 하는 안전장치라
  *     넉넉하게 둔다
- * @param finishedTtl 끝난 게임을 얼마나 더 보관하는지. 그 사이에 재접속한 사람이 결과를 볼 수 있다
+ * @param finishedTtl 끝난 게임을 DB에 저장한 뒤 얼마나 더 보관하는지. 그 사이에 재접속한 사람이 결과를 볼 수 있다. 저장 전까지는 {@link
+ *     GameRecordProperties#unsavedTtl()}만큼 둔다
  * @param lockTtl 잠금의 최대 유지 시간. 서버가 잠금을 쥔 채 죽어도 이 시간이 지나면 풀린다
  * @param lockWait 다른 요청이 처리 중일 때 잠금을 기다리는 최대 시간
  */

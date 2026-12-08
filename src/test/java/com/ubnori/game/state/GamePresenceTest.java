@@ -6,6 +6,7 @@ import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.game.engine.Game;
 import com.ubnori.game.engine.GameEvent;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -40,7 +41,8 @@ class GamePresenceTest {
         presence = new GamePresence(redis, store, stateProperties, properties, clock);
         store.create(
                 new GameSession(id, List.of(ZERO, ONE), 0, Game.start(0)),
-                clock.instant().plus(properties.grace()));
+                clock.instant().plus(properties.grace()),
+                null);
     }
 
     @AfterEach
@@ -191,7 +193,8 @@ class GamePresenceTest {
                         null,
                         List.of(0, 0),
                         GameEvent.GameOver.Reason.IDLE_FORFEIT),
-                token);
+                token,
+                GameLogEntry.start(Instant.now()));
         lock.release(id, token);
 
         assertThat(presence.join(id, ONE, "b")).isEqualTo(GamePresence.Change.NONE);
