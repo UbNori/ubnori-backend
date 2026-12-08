@@ -714,14 +714,15 @@ UPDATE university SET symbol_blocked = TRUE WHERE name = '<학교 이름>';
 
 ### 진행 중 게임 상태 (`game.state`)
 
-진행 중인 게임은 MySQL이 아니라 Redis에 둔다. 서버가 여러 대여도 어느 서버로 재접속하든 이어지게 하기 위해서다. 끝난 게임을 MySQL에 남기는 것은 따로 만든다(#30). 실시간 연결(#25·#26)은 `GameSessionService`만 부른다.
+진행 중인 게임은 MySQL이 아니라 Redis에 둔다. 서버가 여러 대여도 어느 서버로 재접속하든 이어지게 하기 위해서다. 끝난 게임은 MySQL에 옮겨 남긴다(아래 "게임 기록"). 실시간 연결(#25·#26)은 `GameSessionService`만 부른다.
 
 | 키 | 값 | 만료 |
 | --- | --- | --- |
-| `game:{id}:state` | JSON: 형식 버전, 자리별 회원 번호, 상태 번호 `seq`, 말 위치(발자취), 차례(쌓인 결과·남은 던지기), 승자 | 진행 중이면 마지막 행동 뒤 `active-ttl`(6시간), 끝나면 `finished-ttl`(10분) |
+| `game:{id}:state` | JSON: 형식 버전, 자리별 회원 번호, 상태 번호 `seq`, 말 위치(발자취), 차례(쌓인 결과·남은 던지기), 승자 | 진행 중이면 마지막 행동 뒤 `active-ttl`(6시간). 끝나면 DB에 저장할 때까지 `unsaved-ttl`(7일), 저장한 뒤 `finished-ttl`(10분) |
+| `game:{id}:log` | 수 기록 목록. 행동마다 한 항목(상태 번호, 자리, 대신 했는지, 시각, 일어난 일) | 상태와 같다. DB에 저장하면 지운다 |
 | `game:{id}:lock` | 요청마다 다른 무작위 토큰 | `lock-ttl`(5초). 처리가 끝나면 바로 푼다 |
 
-`{id}`의 중괄호는 키에 그대로 들어간다(Redis Cluster 해시 태그: 한 게임의 두 키가 같은 노드에 놓인다. Cluster 환경에서는 아직 시험하지 않았다). 게임 번호는 서버가 만드는 UUID다.
+`{id}`의 중괄호는 키에 그대로 들어간다(Redis Cluster 해시 태그: 한 게임의 키들이 같은 노드에 놓인다. Cluster 환경에서는 아직 시험하지 않았다). 게임 번호는 서버가 만드는 UUID다.
 
 **행동(던지기·이동) 처리 순서**: 참가자 확인 → 잠금 → 상태를 다시 읽기 → `seq` 대조 → 규칙 엔진 → 아직 내 잠금일 때만 저장.
 
@@ -739,3 +740,30 @@ UPDATE university SET symbol_blocked = TRUE WHERE name = '<학교 이름>';
 규칙에 어긋난 행동은 엔진의 `GameRuleException`(사유는 [docs/game-board.md](docs/game-board.md))이 그대로 올라온다. 시간 값은 `ubnori.game.state.*` 설정으로 바꾼다.
 
 **저장 형식**은 엔진 클래스와 따로 정해 둔다(`GameStateCodec`). 서버를 새 버전으로 배포하는 동안에도 진행 중인 게임이 Redis에 남아 있기 때문이다. 형식을 바꾸면 `FORMAT_VERSION`을 올리고 이전 버전도 읽을 수 있게 한다. `GameStateCodecTest`의 버전 1 예시가 이를 지킨다. `YutResult`·`PieceState`의 이름도 저장 형식의 일부다.
+
+### 게임 기록 (`game.record`)
+
+끝난 판(완주·방치 기권·이탈 기권, 빠른 대전과 친선전 모두)을 MySQL의 `game`·`game_player`·`game_move`에 남긴다. 게임을 두는 동안에는 DB를 쓰지 않는다.
+
+1. 행동을 저장하는 Redis 스크립트가 수 기록(`game:{id}:log`)을 함께 덧붙인다. 거절된 행동은 남지 않는다.
+2. 판이 끝나는 행동은 같은 스크립트에서 `game:unsaved`(정렬 집합, 점수 = 다음에 시도할 시각)에 판을 올린다.
+3. 저장기(`GameRecordScanner`)가 `scan-interval`마다 훑어 한 판을 한 트랜잭션으로 넣는다. **전용 스레드**에서 돌아 DB가 느리거나 죽어도 턴 타이머는 멈추지 않는다.
+4. 실패하면 `retry-delay` 뒤에 다시 한다. 서버 여러 대가 같은 판을 집으면 `game_key` 유일 제약이 하나만 받는다.
+
+| 설정 (`ubnori.game.record.*`) | 기본값 | 뜻 |
+| --- | --- | --- |
+| `scan-interval` | 500ms | 저장 대기 목록을 훑는 간격 |
+| `retry-delay` | 5s | 실패한 판을 다시 시도하기까지 |
+| `unsaved-ttl` | 7d | 저장 전의 판을 Redis에 두는 최대 시간. **DB가 이보다 오래 죽어 있으면 그동안 끝난 판은 사라진다** |
+
+**조회 API** (ACTIVE 회원, `ApiResponse`)
+
+| API | 내용 |
+| --- | --- |
+| `GET /api/games/{gameId}` | 종류, 끝난 이유, 시작·끝 시각, 내 자리, 두 사람(닉네임·학교·낸 말 수·승패), 수 목록. **그 판을 둔 두 사람만** 본다. 남의 판·없는 판·진행 중인 판은 모두 404 `GAME_NOT_FOUND` |
+| `GET /api/games/me?page=0&size=20` | 내 전적. 최근에 끝난 판부터, `size` 1~50, `page` 0~100000 |
+
+- 닉네임은 지금 닉네임, 학교는 판을 저장할 때의 학교다.
+- 판이 끝난 직후에는 저장되기 전이라 상세가 잠깐 404일 수 있다. 화면은 조금 뒤 다시 부른다.
+- 기권은 수가 아니라 `endReason`으로 남는다. 쓸 수 없어 버린 던지기도 던지기 한 건이다.
+- 이 기능을 배포하는 순간에 진행 중이던 판은 배포 뒤의 수만 남는다.
