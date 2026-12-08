@@ -103,7 +103,7 @@ public class GameSessionService {
                         null,
                         mode);
         // 두 사람 모두 아직 판에 들어오지 않았으므로 이탈 마감을 함께 올린다.
-        if (!store.create(session, now.plus(presenceProperties.grace()))) {
+        if (!store.create(session, now.plus(presenceProperties.grace()), GameLogEntry.start(now))) {
             throw new IllegalStateException("이미 있는 게임 번호다: " + session.gameId());
         }
         activeGames.set(session.gameId(), playerIds);
@@ -141,8 +141,9 @@ public class GameSessionService {
                         throw new BusinessException(GameErrorCode.GAME_STATE_STALE);
                     }
                     Game.Update update = action.apply(session.game(), seat);
-                    GameSession next = reflect(session, update, resetStreak(session, seat), now());
-                    return commit(next, update, token, false);
+                    Instant at = now();
+                    GameSession next = reflect(session, update, resetStreak(session, seat), at);
+                    return commit(next, update, token, false, at);
                 });
     }
 
@@ -187,9 +188,9 @@ public class GameSessionService {
                         Game.MoveChoice choice = game.suggestMove();
                         update = game.move(seat, choice.result(), choice.pieceId());
                     }
-                    GameSession next =
-                            reflect(session, update, streaks, now.truncatedTo(ChronoUnit.MILLIS));
-                    return Optional.of(commit(next, update, token, true));
+                    Instant at = now.truncatedTo(ChronoUnit.MILLIS);
+                    GameSession next = reflect(session, update, streaks, at);
+                    return Optional.of(commit(next, update, token, true, at));
                 });
     }
 
@@ -224,13 +225,9 @@ public class GameSessionService {
                     int loser = loserAmongAbsent(session, seat);
                     Game.Update update =
                             session.game().forfeit(loser, GameEvent.GameOver.Reason.ABSENT_FORFEIT);
-                    GameSession next =
-                            reflect(
-                                    session,
-                                    update,
-                                    session.timeoutStreaks(),
-                                    now.truncatedTo(ChronoUnit.MILLIS));
-                    return Optional.of(commit(next, update, token, true));
+                    Instant at = now.truncatedTo(ChronoUnit.MILLIS);
+                    GameSession next = reflect(session, update, session.timeoutStreaks(), at);
+                    return Optional.of(commit(next, update, token, true, at));
                 });
     }
 
@@ -269,8 +266,10 @@ public class GameSessionService {
      * 아직 내 잠금일 때만 저장하고, 저장했으면 <b>잠금을 풀기 전에</b> 알린다. 잠금 안에서 알려야 같은 판의 알림이 상태 번호 순서대로 나간다. 알리는 쪽이
      * 실패해도 이미 저장된 행동은 성공이다.
      */
-    private Applied commit(GameSession next, Game.Update update, String token, boolean auto) {
-        if (!store.saveIfLocked(next, token)) {
+    private Applied commit(
+            GameSession next, Game.Update update, String token, boolean auto, Instant at) {
+        GameLogEntry entry = GameLogEntry.of(next.seq(), auto, at, update.events());
+        if (!store.saveIfLocked(next, token, entry)) {
             log.warn("잠금이 만료돼 게임 행동을 저장하지 않았다. gameId={} seq={}", next.gameId(), next.seq() - 1);
             throw new BusinessException(GameErrorCode.GAME_BUSY);
         }

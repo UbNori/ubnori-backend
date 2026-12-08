@@ -94,9 +94,15 @@ ubnori:
     # 윷가락 하나의 평평한 면이 나올 확률(0 초과 1 미만). 표준은 0.5. 올리면 윷·걸이 늘고 모가 줄어든다.
     flat-probability: ${GAME_FLAT_PROBABILITY:0.5}
     state:
-      # 진행 중 게임 상태(Redis). 진행 중이면 마지막 행동 뒤 active-ttl, 끝나면 finished-ttl 뒤에 지워진다.
+      # 진행 중 게임 상태(Redis). 진행 중이면 마지막 행동 뒤 active-ttl, 끝난 판은 DB에 저장한 뒤 finished-ttl 뒤에 지워진다.
       active-ttl: 6h
       finished-ttl: 10m
       # 한 게임에 한 번에 한 요청만 처리하는 잠금. lock-ttl은 최대 유지 시간, lock-wait는 기다리는 시간.
       lock-ttl: 5s
       lock-wait: 1s
+    record:
+      # 끝난 판을 DB에 남긴다. scan-interval마다 저장 대기 목록을 훑고, 실패하면 retry-delay 뒤에 다시 한다.
+      # unsaved-ttl보다 오래 DB가 죽어 있으면 그동안 끝난 판의 기록은 사라진다.
+      scan-interval: 500ms
+      retry-delay: 5s
+      unsaved-ttl: 7d

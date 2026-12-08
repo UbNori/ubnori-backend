@@ -48,6 +48,15 @@ class GameStateCodec {
         return stored.toSession();
     }
 
+    /** 수 기록 항목. 항목의 필드 이름이 저장 형식이다. */
+    String encodeLog(GameLogEntry entry) {
+        return objectMapper.writeValueAsString(entry);
+    }
+
+    GameLogEntry decodeLog(String json) {
+        return objectMapper.readValue(json, GameLogEntry.class);
+    }
+
     /** 저장 형식. 말 번호는 목록에서의 위치다. */
     record Stored(
             int version,

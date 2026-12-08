@@ -3,6 +3,7 @@ package com.ubnori.game;
 import com.ubnori.game.engine.RandomThrower;
 import com.ubnori.game.engine.Thrower;
 import com.ubnori.game.state.GamePresenceProperties;
+import com.ubnori.game.state.GameRecordProperties;
 import com.ubnori.game.state.GameStateProperties;
 import com.ubnori.game.state.GameTimerProperties;
 import com.ubnori.game.state.GameTurnProperties;
@@ -17,7 +18,8 @@ import org.springframework.context.annotation.Configuration;
     GameStateProperties.class,
     GameTurnProperties.class,
     GamePresenceProperties.class,
-    GameTimerProperties.class
+    GameTimerProperties.class,
+    GameRecordProperties.class
 })
 public class GameConfig {
 

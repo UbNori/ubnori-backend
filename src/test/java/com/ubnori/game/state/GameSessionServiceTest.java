@@ -55,6 +55,7 @@ class GameSessionServiceTest {
     @Autowired GamePresenceProperties presenceProperties;
     @Autowired DeadlineIndex index;
     @Autowired StringRedisTemplate redis;
+    @Autowired GameRecordProperties recordProperties;
 
     @Test
     void 게임을_만들면_두_회원_모두_그_판에_있다고_기록된다() {
@@ -227,7 +228,8 @@ class GameSessionServiceTest {
                         Instant.now().plusSeconds(20),
                         List.of(0, 0),
                         null),
-                Instant.now().plusSeconds(60));
+                Instant.now().plusSeconds(60),
+                null);
         assertThat(score(DeadlineIndex.turnMember(id))).isNotNull();
 
         GameSession last = serviceThrowing().move(id, ZERO, 3, YutResult.DO, 3).session();
@@ -427,7 +429,7 @@ class GameSessionServiceTest {
     }
 
     @Test
-    void 끝난_게임은_짧게_보관하고_그동안_결과를_읽을_수_있다() {
+    void 끝난_게임은_저장할_때까지_보관하고_그동안_결과를_읽을_수_있다() {
         // 자리 0의 말 셋은 이미 났고, 마지막 말이 출발점 바로 앞(19)에 있다.
         List<Piece> pieces = new ArrayList<>();
         for (int piece = 0; piece < 3; piece += 1) {
@@ -448,10 +450,10 @@ class GameSessionServiceTest {
         assertThat(last.events())
                 .last()
                 .isEqualTo(new GameEvent.GameOver(0, GameEvent.GameOver.Reason.COMPLETED));
-        assertTtlAbout(id, properties.finishedTtl());
+        assertTtlAbout(id, recordProperties.unsavedTtl());
         assertThat(service.get(id, ONE)).isEqualTo(last.session());
         assertRule(() -> service.throwSticks(id, ONE, 42), GameRuleException.Reason.GAME_OVER);
-        assertTtlAbout(id, properties.finishedTtl());
+        assertTtlAbout(id, recordProperties.unsavedTtl());
     }
 
     @Test

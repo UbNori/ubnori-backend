@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.game.engine.Game;
 import com.ubnori.game.engine.GameEvent;
+import com.ubnori.game.engine.Turn;
+import com.ubnori.game.engine.YutResult;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -38,6 +40,12 @@ class GameStateStoreTest {
                         DeadlineIndex.turnMember(id),
                         DeadlineIndex.absentMember(id, 0),
                         DeadlineIndex.absentMember(id, 1));
+        redis.opsForZSet().remove(FinishedGames.KEY, id);
+    }
+
+    private static GameLogEntry entry() {
+        return GameLogEntry.of(
+                1, false, BASE, List.of(new GameEvent.Thrown(0, YutResult.DO, Turn.start())));
     }
 
     private GameSession running(Instant deadline) {
@@ -58,7 +66,7 @@ class GameStateStoreTest {
         Instant deadline = BASE.plusSeconds(20);
         Instant absentDue = BASE.plusSeconds(60);
 
-        assertThat(store.create(running(deadline), absentDue)).isTrue();
+        assertThat(store.create(running(deadline), absentDue, GameLogEntry.start(BASE))).isTrue();
 
         assertThat(store.find(id)).isPresent();
         assertThat(score(DeadlineIndex.turnMember(id))).isEqualTo(ms(deadline.plus(turn.slack())));
@@ -68,9 +76,14 @@ class GameStateStoreTest {
 
     @Test
     void 이미_있는_게임이면_상태도_색인도_바꾸지_않는다() {
-        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60));
+        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60), GameLogEntry.start(BASE));
 
-        assertThat(store.create(running(BASE.plusSeconds(99)), BASE.plusSeconds(99))).isFalse();
+        assertThat(
+                        store.create(
+                                running(BASE.plusSeconds(99)),
+                                BASE.plusSeconds(99),
+                                GameLogEntry.start(BASE)))
+                .isFalse();
 
         assertThat(score(DeadlineIndex.turnMember(id)))
                 .isEqualTo(ms(BASE.plusSeconds(20).plus(turn.slack())));
@@ -87,13 +100,13 @@ class GameStateStoreTest {
 
     @Test
     void 잠금을_쥐고_저장하면_차례_마감_점수가_새_마감으로_바뀐다() {
-        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60));
+        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60), GameLogEntry.start(BASE));
         String token = lock.acquire(id).orElseThrow();
 
         GameSession next =
                 running(BASE.plusSeconds(20))
                         .next(Game.start(1), BASE.plusSeconds(45), List.of(0, 0), null);
-        assertThat(store.saveIfLocked(next, token)).isTrue();
+        assertThat(store.saveIfLocked(next, token, entry())).isTrue();
 
         assertThat(score(DeadlineIndex.turnMember(id)))
                 .isEqualTo(ms(BASE.plusSeconds(45).plus(turn.slack())));
@@ -104,12 +117,12 @@ class GameStateStoreTest {
 
     @Test
     void 잠금이_없으면_상태도_색인도_바뀌지_않는다() {
-        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60));
+        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60), GameLogEntry.start(BASE));
         GameSession next =
                 running(BASE.plusSeconds(20))
                         .next(Game.start(1), BASE.plusSeconds(45), List.of(0, 0), null);
 
-        assertThat(store.saveIfLocked(next, "남의 토큰")).isFalse();
+        assertThat(store.saveIfLocked(next, "남의 토큰", entry())).isFalse();
 
         assertThat(store.find(id).orElseThrow().seq()).isZero();
         assertThat(score(DeadlineIndex.turnMember(id)))
@@ -118,33 +131,33 @@ class GameStateStoreTest {
 
     @Test
     void 마감이_없어진_저장은_차례_마감_항목을_지운다() {
-        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60));
+        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60), GameLogEntry.start(BASE));
         String token = lock.acquire(id).orElseThrow();
         GameSession next =
                 running(BASE.plusSeconds(20)).next(Game.start(1), null, List.of(0, 0), null);
 
-        assertThat(store.saveIfLocked(next, token)).isTrue();
+        assertThat(store.saveIfLocked(next, token, entry())).isTrue();
 
         assertThat(score(DeadlineIndex.turnMember(id))).isNull();
         assertThat(score(DeadlineIndex.absentMember(id, 0))).isNotNull();
     }
 
     @Test
-    void 끝난_게임은_그_판의_색인_항목을_모두_지우고_끝난_보관_시간을_쓴다() {
-        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60));
+    void 끝난_게임은_그_판의_색인_항목을_모두_지우고_저장할_때까지_보관한다() {
+        store.create(running(BASE.plusSeconds(20)), BASE.plusSeconds(60), GameLogEntry.start(BASE));
         String token = lock.acquire(id).orElseThrow();
         Game over = Game.start(0).forfeit(1, GameEvent.GameOver.Reason.IDLE_FORFEIT).game();
         GameSession finished =
                 running(BASE.plusSeconds(20))
                         .next(over, null, List.of(0, 1), GameEvent.GameOver.Reason.IDLE_FORFEIT);
 
-        assertThat(store.saveIfLocked(finished, token)).isTrue();
+        assertThat(store.saveIfLocked(finished, token, entry())).isTrue();
 
         assertThat(score(DeadlineIndex.turnMember(id))).isNull();
         assertThat(score(DeadlineIndex.absentMember(id, 0))).isNull();
         assertThat(score(DeadlineIndex.absentMember(id, 1))).isNull();
         assertThat(redis.getExpire(GameStateStore.key(id)))
-                .isPositive()
-                .isLessThanOrEqualTo(Duration.ofMinutes(10).toSeconds());
+                .isGreaterThan(Duration.ofMinutes(10).toSeconds())
+                .isLessThanOrEqualTo(Duration.ofDays(7).toSeconds());
     }
 }

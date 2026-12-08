@@ -22,6 +22,11 @@ public final class Times {
         return LocalDateTime.now(SEOUL);
     }
 
+    /** 어느 순간의 서울 시각(DB에 저장하는 형태). */
+    public static LocalDateTime toSeoul(Instant instant) {
+        return LocalDateTime.ofInstant(instant, SEOUL);
+    }
+
     /** null이면 null. */
     public static Instant toInstant(LocalDateTime seoulTime) {
         return seoulTime == null ? null : seoulTime.atZone(SEOUL).toInstant();
