@@ -43,6 +43,9 @@ public class GamePlayerRecord {
     @Column(nullable = false, length = 10)
     private GameResult result;
 
+    /** 이 판의 MMR 증감. 점수에 넣지 않은 판(친선전, 아무도 직접 두지 않은 판)은 null. */
+    private Integer mmrDelta;
+
     @Builder
     private GamePlayerRecord(
             Long gameId,
@@ -50,12 +53,14 @@ public class GamePlayerRecord {
             Long universityId,
             int seat,
             int finishedPieces,
-            GameResult result) {
+            GameResult result,
+            Integer mmrDelta) {
         this.gameId = gameId;
         this.userId = userId;
         this.universityId = universityId;
         this.seat = seat;
         this.finishedPieces = finishedPieces;
         this.result = result;
+        this.mmrDelta = mmrDelta;
     }
 }

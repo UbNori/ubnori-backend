@@ -13,6 +13,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.game.state.FinishedGame;
 import com.ubnori.game.state.GameLogEntry;
+import com.ubnori.game.state.GameMode;
 import com.ubnori.game.state.GameSessionService;
 import com.ubnori.university.University;
 import com.ubnori.university.UniversityRepository;
@@ -232,6 +233,31 @@ class GameRecordControllerTest {
         call(a, "/api/games/me?size=50&page=1000")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items", empty()));
+    }
+
+    @Test
+    void 점수_변동은_반영한_판에만_있다() throws Exception {
+        FinishedGame quick =
+                Games.completed(
+                        List.of(a.id(), b.id()),
+                        GameMode.QUICK,
+                        List.of(Games.start(T0), Games.thrown(1, T1)));
+        recorder.save(quick);
+        em.flush();
+        em.clear();
+        String friendly = save(a, b, Games.start(T0), Games.thrown(1, T1));
+
+        call(a, "/api/games/" + quick.session().gameId())
+                .andExpect(jsonPath("$.data.players[0].mmrDelta").value(-16))
+                .andExpect(jsonPath("$.data.players[1].mmrDelta").value(16));
+        call(a, "/api/games/" + friendly)
+                .andExpect(jsonPath("$.data.players[0].mmrDelta").value(nullValue()))
+                .andExpect(jsonPath("$.data.players[1].mmrDelta").value(nullValue()));
+        // 두 판의 끝난 시각이 같아 나중에 저장한 친선전이 먼저다.
+        call(a, "/api/games/me")
+                .andExpect(jsonPath("$.data.items[0].mmrDelta").value(nullValue()))
+                .andExpect(jsonPath("$.data.items[1].mmrDelta").value(-16));
+        call(b, "/api/games/me").andExpect(jsonPath("$.data.items[1].mmrDelta").value(16));
     }
 
     private String save(Member zero, Member one, GameLogEntry... log) {

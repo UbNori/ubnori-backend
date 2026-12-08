@@ -5,13 +5,17 @@ import com.ubnori.game.record.GameResult;
 import com.ubnori.game.state.GameMode;
 import java.time.Instant;
 
-/** 내 전적의 한 줄. {@code result}와 {@code finishedPieces}는 조회한 회원의 것이다. */
+/**
+ * 내 전적의 한 줄. {@code result}·{@code finishedPieces}·{@code mmrDelta}는 조회한 회원의 것이다. {@code mmrDelta}는
+ * 점수에 넣지 않은 판이면 null이다.
+ */
 public record GameSummaryResponse(
         String gameId,
         GameMode mode,
         GameResult result,
         GameEvent.GameOver.Reason endReason,
         int finishedPieces,
+        Integer mmrDelta,
         Opponent opponent,
         Instant endedAt) {
 

@@ -21,8 +21,12 @@ final class Games {
 
     private Games() {}
 
-    /** 자리 1이 말 넷을 모두 내 이겼고 자리 0은 하나를 냈다. */
+    /** 친선전. 자리 1이 말 넷을 모두 내 이겼고 자리 0은 하나를 냈다. */
     static FinishedGame completed(List<Long> playerIds, List<GameLogEntry> log) {
+        return completed(playerIds, GameMode.FRIENDLY, log);
+    }
+
+    static FinishedGame completed(List<Long> playerIds, GameMode mode, List<GameLogEntry> log) {
         Game game = new Game(List.of(side(1), side(4)), 1, Turn.start(), 1);
         GameSession session =
                 new GameSession(
@@ -33,7 +37,7 @@ final class Games {
                         null,
                         List.of(0, 0),
                         GameEvent.GameOver.Reason.COMPLETED,
-                        GameMode.FRIENDLY);
+                        mode);
         return new FinishedGame(session, log);
     }
 
@@ -48,6 +52,22 @@ final class Games {
                 GameLogEntry.Kind.THROW,
                 1,
                 false,
+                at,
+                YutResult.MO,
+                null,
+                null,
+                null,
+                false,
+                null);
+    }
+
+    /** 서버가 대신 던진 것. */
+    static GameLogEntry autoThrown(long seq, Instant at) {
+        return new GameLogEntry(
+                seq,
+                GameLogEntry.Kind.THROW,
+                1,
+                true,
                 at,
                 YutResult.MO,
                 null,

@@ -60,6 +60,10 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false)
     private int mmr;
 
+    /** MMR에 반영한 판 수. 1 이상이어야 랭킹에 오른다. */
+    @Column(nullable = false)
+    private int ratedGames;
+
     @Builder
     private User(String email, String passwordHash, String nickname, Role role) {
         this.email = email;
@@ -94,6 +98,12 @@ public class User extends BaseTimeEntity {
     public void rejectVerification() {
         requireUnderReview();
         this.accountStatus = AccountStatus.REJECTED;
+    }
+
+    /** 빠른 대전 한 판을 점수에 반영한다. 회원 행을 잠근 트랜잭션에서만 부른다. */
+    public void applyRatedGame(int mmrDelta) {
+        this.mmr += mmrDelta;
+        this.ratedGames += 1;
     }
 
     private void requireUnderReview() {

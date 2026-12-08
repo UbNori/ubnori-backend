@@ -61,7 +61,8 @@ public class GameRecordQueryService {
                                                 names.nickname(p),
                                                 names.school(p),
                                                 p.getFinishedPieces(),
-                                                p.getResult()))
+                                                p.getResult(),
+                                                p.getMmrDelta()))
                         .toList(),
                 moves.findByGameIdOrderBySeq(game.getId()).stream()
                         .map(
@@ -104,6 +105,7 @@ public class GameRecordQueryService {
                             me.getResult(),
                             game.getEndReason(),
                             me.getFinishedPieces(),
+                            me.getMmrDelta(),
                             new GameSummaryResponse.Opponent(
                                     names.nickname(other),
                                     names.school(other),
