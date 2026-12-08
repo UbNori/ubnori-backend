@@ -4,16 +4,22 @@ import com.ubnori.game.state.FinishedGame;
 import com.ubnori.game.state.GameLogEntry;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.global.time.Times;
+import com.ubnori.ranking.Elo;
 import com.ubnori.university.University;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 끝난 판 하나를 {@code game}·{@code game_player}·{@code game_move}에 한 트랜잭션으로 넣는다. */
+/**
+ * 끝난 판 하나를 {@code game}·{@code game_player}·{@code game_move}에 한 트랜잭션으로 넣는다. 점수에 넣는 판이면 두 사람의 MMR도
+ * 같은 트랜잭션에서 고친다(기록과 점수가 함께 남거나 함께 실패한다).
+ */
 @Service
 public class GameRecorder {
 
@@ -54,7 +60,11 @@ public class GameRecorder {
                         .findFirst()
                         .orElse(endedAt);
 
-        // 판을 먼저 넣는다. 이미 저장한 판이면 여기서 걸린다.
+        // 어떤 INSERT보다 먼저 두 회원을 잠근다. 외래 키가 회원 행에 공유 잠금을 걸기 때문에, 나중에 잠그면 같은 사람의 두 판을 동시에
+        // 저장할 때 서로를 기다린다.
+        List<User> members = lock(session.playerIds());
+
+        // 회원 다음에 판을 넣는다. 이미 저장한 판이면 여기서 걸린다.
         GameRecord game =
                 games.save(
                         GameRecord.builder()
@@ -65,16 +75,18 @@ public class GameRecorder {
                                 .startedAt(Times.toSeoul(startedAt))
                                 .endedAt(Times.toSeoul(endedAt))
                                 .build());
-        for (int seat = 0; seat < session.playerIds().size(); seat += 1) {
-            long userId = session.playerIds().get(seat);
+        Integer[] deltas = rate(session, log, members, winnerSeat);
+        for (int seat = 0; seat < members.size(); seat += 1) {
+            University university = members.get(seat).getUniversity();
             players.save(
                     GamePlayerRecord.builder()
                             .gameId(game.getId())
-                            .userId(userId)
-                            .universityId(universityOf(userId))
+                            .userId(session.playerIds().get(seat))
+                            .universityId(university == null ? null : university.getId())
                             .seat(seat)
                             .finishedPieces(session.game().side(seat).finishedCount())
                             .result(seat == winnerSeat ? GameResult.WIN : GameResult.LOSE)
+                            .mmrDelta(deltas[seat])
                             .build());
         }
         for (GameLogEntry entry : log) {
@@ -84,7 +96,39 @@ public class GameRecorder {
         }
     }
 
-    private Long universityOf(long userId) {
-        return users.findById(userId).map(User::getUniversity).map(University::getId).orElse(null);
+    /** 자리 순서의 두 회원. 잠그는 순서는 회원 번호 순이다(모든 저장이 같은 순서라 서로 엇갈리지 않는다). */
+    private List<User> lock(List<Long> playerIds) {
+        Map<Long, User> locked = new HashMap<>();
+        for (long id : playerIds.stream().sorted().toList()) {
+            locked.put(id, users.findByIdForUpdate(id).orElseThrow());
+        }
+        return playerIds.stream().map(locked::get).toList();
+    }
+
+    /**
+     * 점수에 넣는 판이면 두 회원의 MMR을 고친다.
+     *
+     * @return 자리 순서의 증감. 점수에 넣지 않는 판이면 둘 다 null
+     */
+    private static Integer[] rate(
+            GameSession session, List<GameLogEntry> log, List<User> members, int winnerSeat) {
+        // 둘 다 한 번도 직접 두지 않은 판은 겨룬 것이 아니다.
+        if (!session.mode().countsForRanking() || log.stream().noneMatch(GameRecorder::byPlayer)) {
+            return new Integer[2];
+        }
+        int loserSeat = 1 - winnerSeat;
+        int delta = Elo.delta(members.get(winnerSeat).getMmr(), members.get(loserSeat).getMmr());
+        Integer[] deltas = new Integer[2];
+        deltas[winnerSeat] = delta;
+        deltas[loserSeat] = -delta;
+        members.get(winnerSeat).applyRatedGame(delta);
+        members.get(loserSeat).applyRatedGame(-delta);
+        return deltas;
+    }
+
+    private static boolean byPlayer(GameLogEntry entry) {
+        return !entry.auto()
+                && (entry.kind() == GameLogEntry.Kind.THROW
+                        || entry.kind() == GameLogEntry.Kind.MOVE);
     }
 }

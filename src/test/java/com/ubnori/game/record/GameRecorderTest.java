@@ -15,7 +15,13 @@ import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -157,6 +163,146 @@ class GameRecorderTest {
         assertThat(count("game")).isZero();
         assertThat(count("game_player")).isZero();
         assertThat(count("game_move")).isZero();
+    }
+
+    @Test
+    void 빠른_대전은_두_사람의_점수와_판_수를_바꾸고_증감을_남긴다() {
+        FinishedGame finished = quick(manual());
+
+        recorder.save(finished);
+
+        assertRating(zero, 984, 1);
+        assertRating(one, 1016, 1);
+        assertThat(deltas(finished)).containsExactly(-16, 16);
+    }
+
+    @Test
+    void 저장하는_시점의_점수로_계산한다() {
+        jdbc.update("UPDATE users SET mmr = 1200 WHERE id = ?", zero.getId());
+
+        recorder.save(quick(manual()));
+
+        assertRating(zero, 1176, 1);
+        assertRating(one, 1024, 1);
+    }
+
+    @Test
+    void 친선전은_점수를_바꾸지_않는다() {
+        FinishedGame finished = game(manual());
+
+        recorder.save(finished);
+
+        assertRating(zero, 1000, 0);
+        assertRating(one, 1000, 0);
+        assertThat(deltas(finished)).containsExactly(null, null);
+    }
+
+    @Test
+    void 사람이_직접_둔_수가_없으면_점수를_바꾸지_않는다() {
+        FinishedGame finished =
+                quick(
+                        List.of(
+                                Games.start(T0),
+                                Games.autoThrown(1, T1),
+                                Games.moved(2, T2),
+                                Games.forfeit(3, T2)));
+
+        recorder.save(finished);
+
+        assertRating(zero, 1000, 0);
+        assertRating(one, 1000, 0);
+        assertThat(deltas(finished)).containsExactly(null, null);
+    }
+
+    @Test
+    void 같은_판을_다시_저장해도_한_번만_반영한다() {
+        FinishedGame finished = quick(manual());
+        recorder.save(finished);
+
+        assertThatThrownBy(() -> recorder.save(finished))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertRating(zero, 984, 1);
+        assertRating(one, 1016, 1);
+    }
+
+    @Test
+    void 중간에_실패하면_점수도_그대로다() {
+        FinishedGame broken = quick(List.of(Games.thrown(1, T1), Games.thrown(1, T2)));
+
+        assertThatThrownBy(() -> recorder.save(broken))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertRating(zero, 1000, 0);
+        assertRating(one, 1000, 0);
+    }
+
+    @Test
+    void 정지된_회원의_판도_반영한다() {
+        jdbc.update("UPDATE users SET account_status = 'SUSPENDED' WHERE id = ?", zero.getId());
+
+        recorder.save(quick(manual()));
+
+        assertRating(zero, 984, 1);
+    }
+
+    @Test
+    void 한_사람이_낀_두_판을_동시에_저장해도_둘_다_반영된다() throws Exception {
+        int rounds = 20;
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            for (int i = 0; i < rounds; i += 1) {
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                List<Future<?>> both = new ArrayList<>();
+                for (List<Long> ids :
+                        List.of(
+                                List.of(zero.getId(), one.getId()),
+                                List.of(one.getId(), zero.getId()))) {
+                    both.add(
+                            pool.submit(
+                                    () -> {
+                                        barrier.await(5, TimeUnit.SECONDS);
+                                        recorder.save(
+                                                Games.completed(ids, GameMode.QUICK, manual()));
+                                        return null;
+                                    }));
+                }
+                for (Future<?> saving : both) {
+                    saving.get(30, TimeUnit.SECONDS); // 교착이면 여기서 예외
+                }
+            }
+        }
+
+        for (User member : List.of(zero, one)) {
+            User now = users.findById(member.getId()).orElseThrow();
+            int sum =
+                    jdbc.queryForObject(
+                            "SELECT SUM(mmr_delta) FROM game_player WHERE user_id = ?",
+                            Integer.class,
+                            member.getId());
+            assertThat(now.getRatedGames()).isEqualTo(rounds * 2);
+            assertThat(now.getMmr()).isEqualTo(1000 + sum);
+        }
+    }
+
+    private static List<GameLogEntry> manual() {
+        return List.of(Games.start(T0), Games.thrown(1, T1));
+    }
+
+    private FinishedGame quick(List<GameLogEntry> log) {
+        return Games.completed(List.of(zero.getId(), one.getId()), GameMode.QUICK, log);
+    }
+
+    private void assertRating(User member, int mmr, int ratedGames) {
+        User now = users.findById(member.getId()).orElseThrow();
+        assertThat(now.getMmr()).isEqualTo(mmr);
+        assertThat(now.getRatedGames()).isEqualTo(ratedGames);
+    }
+
+    private List<Integer> deltas(FinishedGame finished) {
+        Long id = games.findByGameKey(finished.session().gameId()).orElseThrow().getId();
+        return players.findByGameIdInOrderBySeat(List.of(id)).stream()
+                .map(GamePlayerRecord::getMmrDelta)
+                .toList();
     }
 
     private FinishedGame game(List<GameLogEntry> log) {
