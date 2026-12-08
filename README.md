@@ -781,7 +781,7 @@ UPDATE university SET symbol_blocked = TRUE WHERE name = '<학교 이름>';
 **언제**: 판을 저장하는 트랜잭션 안에서 함께 한다. 기록과 점수는 함께 남거나 함께 실패하고, 같은 판은 한 번만 반영된다. 점수 값은 저장하는 시점의 것을 쓴다.
 
 - 저장은 **어떤 INSERT보다 먼저 두 회원 행을 회원 번호 순으로 잠근다**. 순서를 바꾸면 같은 사람의 두 판을 동시에 저장할 때 교착이 난다(`GameRecorderTest`의 동시 저장 테스트).
-- **`users`의 값을 고치는 코드는 행을 잠그고 읽어야 한다**(`findByIdForUpdate`). JPA는 모든 열을 다시 쓰므로, 잠그지 않고 고치면 그사이 바뀐 MMR을 옛 값으로 덮어쓸 수 있다.
+- **`users`의 값을 고치는 코드는 그 트랜잭션에서 회원을 처음 읽을 때부터 잠그고 읽어야 한다**(`findByIdForUpdate`). JPA는 모든 열을 다시 쓰므로, 잠그지 않고 고치거나 먼저 읽어 둔 뒤에 잠그면 그사이 바뀐 MMR을 옛 값으로 덮어쓸 수 있다.
 - 배포 중에 이전 버전 서버의 저장기가 저장한 판은 점수에 들어가지 않는다.
 
 **API** `GET /api/rankings/users?scope=all&page=0&size=20` (ACTIVE 회원)
