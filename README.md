@@ -747,7 +747,7 @@ UPDATE university SET symbol_blocked = TRUE WHERE name = '<학교 이름>';
 
 1. 행동을 저장하는 Redis 스크립트가 수 기록(`game:{id}:log`)을 함께 덧붙인다. 거절된 행동은 남지 않는다.
 2. 판이 끝나는 행동은 같은 스크립트에서 `game:unsaved`(정렬 집합, 점수 = 다음에 시도할 시각)에 판을 올린다.
-3. 저장기(`GameRecordScanner`)가 `scan-interval`마다 훑어 한 판을 한 트랜잭션으로 넣는다. **전용 스레드**에서 돌아 DB가 느리거나 죽어도 턴 타이머는 멈추지 않는다.
+3. 저장기(`GameRecordScanner`)가 `scan-interval`마다 훑어 한 판을 한 트랜잭션으로 넣는다. **전용 스레드**에서 돌아, DB가 느리거나 죽어도 턴 타이머가 쓰는 공용 예약 스레드를 붙잡지 않는다.
 4. 실패하면 `retry-delay` 뒤에 다시 한다. 서버 여러 대가 같은 판을 집으면 `game_key` 유일 제약이 하나만 받는다.
 
 | 설정 (`ubnori.game.record.*`) | 기본값 | 뜻 |

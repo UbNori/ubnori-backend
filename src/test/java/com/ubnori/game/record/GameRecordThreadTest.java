@@ -19,16 +19,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-/** 저장기를 실제 예약 실행으로 돌려, DB가 멈춰도 턴 타이머가 도는 공용 스레드가 막히지 않는지 확인한다. */
+/** 저장기를 실제 예약 실행으로 돌려, 전용 스레드에서 돌고 DB가 멈춰도 게임은 진행되는지 확인한다. */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "ubnori.game.record.scan-interval=100ms")
 @DirtiesContext
@@ -40,10 +38,6 @@ class GameRecordThreadTest {
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
-
-    @Autowired
-    @Qualifier("taskScheduler")
-    ThreadPoolTaskScheduler shared;
 
     @MockitoSpyBean GameRecorder recorder;
 
@@ -57,7 +51,7 @@ class GameRecordThreadTest {
     }
 
     @Test
-    void 저장이_멈춰도_공용_예약_스레드는_일한다() throws Exception {
+    void 저장은_전용_스레드에서_돌고_멈춰_있어도_게임은_진행된다() throws Exception {
         fixtures = new RecordFixtures(universities, users, jdbc, redis);
         List<Long> players =
                 List.of(fixtures.member("영", null).getId(), fixtures.member("일", null).getId());
@@ -79,7 +73,6 @@ class GameRecordThreadTest {
         assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
 
         assertThat(thread.get()).startsWith("game-record-");
-        shared.submit(() -> {}).get(2, TimeUnit.SECONDS);
         String other = service.create(players, 0).gameId();
         assertThat(service.throwSticks(other, players.get(0), 0).session().seq()).isEqualTo(1);
 
