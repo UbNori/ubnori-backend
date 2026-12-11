@@ -260,6 +260,51 @@ class GameRecordControllerTest {
         call(b, "/api/games/me").andExpect(jsonPath("$.data.items[1].mmrDelta").value(16));
     }
 
+    @Test
+    void 학교_기록_반영_여부는_참가자_각자의_값이다() throws Exception {
+        Member none = active("recF", null);
+        FinishedGame mixed =
+                Games.completed(
+                        List.of(none.id(), b.id()),
+                        GameMode.QUICK,
+                        List.of(Games.start(T0), Games.thrown(1, T1)));
+        recorder.save(mixed);
+        FinishedGame both =
+                Games.completed(
+                        List.of(a.id(), b.id()),
+                        GameMode.QUICK,
+                        List.of(Games.start(T0), Games.thrown(1, T1)));
+        recorder.save(both);
+        em.flush();
+        em.clear();
+        String friendly = save(a, b, Games.start(T0), Games.thrown(1, T1));
+
+        // 학교가 없는 회원 쪽만 반영하지 않았다.
+        call(b, "/api/games/" + mixed.session().gameId())
+                .andExpect(jsonPath("$.data.players[0].schoolCounted").value(false))
+                .andExpect(jsonPath("$.data.players[1].schoolCounted").value(true));
+        call(b, "/api/games/" + both.session().gameId())
+                .andExpect(jsonPath("$.data.players[0].schoolCounted").value(true))
+                .andExpect(jsonPath("$.data.players[1].schoolCounted").value(true));
+        // 친선전은 둘 다 반영하지 않는다.
+        call(a, "/api/games/" + friendly)
+                .andExpect(jsonPath("$.data.players[0].schoolCounted").value(false))
+                .andExpect(jsonPath("$.data.players[1].schoolCounted").value(false));
+        // 내 전적은 조회한 회원의 값이다: 친선전(최근), 둘 다 반영한 빠른 대전.
+        call(a, "/api/games/me")
+                .andExpect(jsonPath("$.data.items[0].schoolCounted").value(false))
+                .andExpect(jsonPath("$.data.items[1].schoolCounted").value(true));
+        call(none, "/api/games/me")
+                .andExpect(jsonPath("$.data.items[0].schoolCounted").value(false));
+        call(b, "/api/games/me")
+                .andExpect(
+                        jsonPath(
+                                        "$.data.items[?(@.gameId == '"
+                                                + mixed.session().gameId()
+                                                + "')].schoolCounted")
+                                .value(true));
+    }
+
     private String save(Member zero, Member one, GameLogEntry... log) {
         FinishedGame finished = Games.completed(List.of(zero.id(), one.id()), List.of(log));
         recorder.save(finished);

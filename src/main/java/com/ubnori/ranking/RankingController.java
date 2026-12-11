@@ -1,12 +1,14 @@
 package com.ubnori.ranking;
 
 import com.ubnori.global.response.ApiResponse;
+import com.ubnori.ranking.dto.UniversityRankingResponse;
 import com.ubnori.ranking.dto.UserRankingResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -28,6 +30,7 @@ public class RankingController {
     static final int MAX_PAGE = 100_000;
 
     private final RankingService service;
+    private final SchoolRankingService schoolRanking;
 
     @Operation(
             summary = "개인 랭킹",
@@ -50,5 +53,21 @@ public class RankingController {
         return ApiResponse.ok(
                 service.users(
                         Long.parseLong(jwt.getSubject()), scope.equals("school"), page, size));
+    }
+
+    @Operation(
+            summary = "학교 랭킹",
+            description =
+                    "승률이 높은 학교가 위다. period는 season(이번 시즌, 기본) 또는 week(이번 주)이다. 기록이 있는 모든 학교가 한 번에 오며, 승률과 판 수가 모두 같으면 같은 순위이고 다음 순위는 건너뛴다. 순위 자격(반영 판 수)에 못 미친 학교는 rank가 null이고 뒤에 온다. me는 내 학교의 항목이고 학교가 없거나 기록이 없으면 null이다. 이번 시즌 기록이 아직 없으면 빈 목록이다.")
+    @GetMapping("/universities")
+    public ApiResponse<UniversityRankingResponse> universities(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue = "season")
+                    @Pattern(regexp = "season|week", message = "period는 season 또는 week이어야 합니다.")
+                    String period) {
+        return ApiResponse.ok(
+                schoolRanking.universities(
+                        Long.parseLong(jwt.getSubject()),
+                        PeriodKind.valueOf(period.toUpperCase(Locale.ROOT))));
     }
 }

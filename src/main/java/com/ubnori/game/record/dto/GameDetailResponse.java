@@ -27,6 +27,7 @@ public record GameDetailResponse(
 
     /**
      * @param mmrDelta 이 판의 MMR 증감. 점수에 넣지 않은 판이면 null
+     * @param schoolCounted 이 판을 이 사람의 학교 기록에 넣었다. 점수에 넣지 않은 판, 학교가 없는 회원, 주·시즌 상한을 넘긴 회원은 false
      */
     public record Player(
             int seat,
@@ -34,7 +35,8 @@ public record GameDetailResponse(
             GameSchool university,
             int finishedPieces,
             GameResult result,
-            Integer mmrDelta) {}
+            Integer mmrDelta,
+            boolean schoolCounted) {}
 
     /**
      * @param type {@code THROW} 또는 {@code MOVE}
