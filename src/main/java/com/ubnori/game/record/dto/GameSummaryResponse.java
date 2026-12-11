@@ -7,7 +7,7 @@ import java.time.Instant;
 
 /**
  * 내 전적의 한 줄. {@code result}·{@code finishedPieces}·{@code mmrDelta}는 조회한 회원의 것이다. {@code mmrDelta}는
- * 점수에 넣지 않은 판이면 null이다.
+ * 점수에 넣지 않은 판이면 null이다. {@code schoolCounted}는 이 판을 조회한 회원의 학교 기록에 넣었는지이다.
  */
 public record GameSummaryResponse(
         String gameId,
@@ -16,6 +16,7 @@ public record GameSummaryResponse(
         GameEvent.GameOver.Reason endReason,
         int finishedPieces,
         Integer mmrDelta,
+        boolean schoolCounted,
         Opponent opponent,
         Instant endedAt) {
 
