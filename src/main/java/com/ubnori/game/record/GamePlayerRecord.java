@@ -46,6 +46,10 @@ public class GamePlayerRecord {
     /** 이 판의 MMR 증감. 점수에 넣지 않은 판(친선전, 아무도 직접 두지 않은 판)은 null. */
     private Integer mmrDelta;
 
+    /** 이 판을 이 회원의 학교 기록에 넣었다(1인당 상한을 넘으면 넣지 않는다). */
+    @Column(nullable = false)
+    private boolean schoolCounted;
+
     @Builder
     private GamePlayerRecord(
             Long gameId,
@@ -54,7 +58,8 @@ public class GamePlayerRecord {
             int seat,
             int finishedPieces,
             GameResult result,
-            Integer mmrDelta) {
+            Integer mmrDelta,
+            boolean schoolCounted) {
         this.gameId = gameId;
         this.userId = userId;
         this.universityId = universityId;
@@ -62,5 +67,6 @@ public class GamePlayerRecord {
         this.finishedPieces = finishedPieces;
         this.result = result;
         this.mmrDelta = mmrDelta;
+        this.schoolCounted = schoolCounted;
     }
 }

@@ -67,6 +67,8 @@ final class RecordFixtures {
         jdbc.update("DELETE FROM game_move");
         jdbc.update("DELETE FROM game_player");
         jdbc.update("DELETE FROM game");
+        jdbc.update("DELETE FROM university_score");
+        jdbc.update("DELETE FROM season");
         for (long id : userIds) {
             jdbc.update("DELETE FROM users WHERE id = ?", id);
         }
