@@ -159,6 +159,16 @@ class SchoolScoreRecordingTest {
     }
 
     @Test
+    void 지난_주_일요일_밤의_판은_새_주의_상한에_세지_않는다() {
+        save(zero, one, "2026-12-13T20:00:00");
+        save(zero, one, "2026-12-13T23:00:00");
+
+        FinishedGame monday = save(zero, one, "2026-12-14T00:30:00");
+
+        assertThat(counted(monday)).containsExactly(true, true);
+    }
+
+    @Test
     void 다음_주가_되면_다시_들어간다() {
         save(zero, one, "2026-12-08T10:00:00");
         save(zero, one, "2026-12-09T10:00:00");
