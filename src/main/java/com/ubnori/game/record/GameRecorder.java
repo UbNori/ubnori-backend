@@ -5,11 +5,13 @@ import com.ubnori.game.state.GameLogEntry;
 import com.ubnori.game.state.GameSession;
 import com.ubnori.global.time.Times;
 import com.ubnori.ranking.Elo;
+import com.ubnori.ranking.SchoolScoreBook;
 import com.ubnori.university.University;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,7 @@ public class GameRecorder {
     private final GamePlayerRecordRepository players;
     private final GameMoveRecordRepository moves;
     private final UserRepository users;
+    private final SchoolScoreBook schoolScores;
     private final Clock clock;
 
     GameRecorder(
@@ -34,11 +37,13 @@ public class GameRecorder {
             GamePlayerRecordRepository players,
             GameMoveRecordRepository moves,
             UserRepository users,
+            SchoolScoreBook schoolScores,
             Clock clock) {
         this.games = games;
         this.players = players;
         this.moves = moves;
         this.users = users;
+        this.schoolScores = schoolScores;
         this.clock = clock;
     }
 
@@ -76,6 +81,10 @@ public class GameRecorder {
                                 .endedAt(Times.toSeoul(endedAt))
                                 .build());
         Integer[] deltas = rate(session, log, members, winnerSeat);
+        // 이 판의 game_player를 넣기 전에 부른다. 상한은 이전 판들만 센다.
+        List<Boolean> schoolCounted =
+                schoolScores.record(
+                        game.getEndedAt(), schoolSides(session, members, deltas, winnerSeat));
         for (int seat = 0; seat < members.size(); seat += 1) {
             University university = members.get(seat).getUniversity();
             players.save(
@@ -87,6 +96,7 @@ public class GameRecorder {
                             .finishedPieces(session.game().side(seat).finishedCount())
                             .result(seat == winnerSeat ? GameResult.WIN : GameResult.LOSE)
                             .mmrDelta(deltas[seat])
+                            .schoolCounted(schoolCounted.get(seat))
                             .build());
         }
         for (GameLogEntry entry : log) {
@@ -94,6 +104,21 @@ public class GameRecorder {
                 moves.save(GameMoveRecord.of(game.getId(), entry));
             }
         }
+    }
+
+    private static List<SchoolScoreBook.Side> schoolSides(
+            GameSession session, List<User> members, Integer[] deltas, int winnerSeat) {
+        List<SchoolScoreBook.Side> sides = new ArrayList<>();
+        for (int seat = 0; seat < members.size(); seat += 1) {
+            University university = members.get(seat).getUniversity();
+            sides.add(
+                    new SchoolScoreBook.Side(
+                            session.playerIds().get(seat),
+                            university == null ? null : university.getId(),
+                            seat == winnerSeat,
+                            deltas[seat] != null));
+        }
+        return sides;
     }
 
     /** 자리 순서의 두 회원. 잠그는 순서는 회원 번호 순이다(모든 저장이 같은 순서라 서로 엇갈리지 않는다). */
