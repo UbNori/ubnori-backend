@@ -15,7 +15,12 @@ class SchoolScoreRepository {
     private final JdbcTemplate jdbc;
 
     /** 학교 기록: 학교 하나의 한 기간. */
-    record Row(long universityId, int wins, int losses) {}
+    record Row(long universityId, int wins, int losses) {
+
+        int games() {
+            return wins + losses;
+        }
+    }
 
     /** 그 회원의 판 가운데 학교 기록에 들어간 것의 수. 판이 끝난 시각이 {@code [from, to)}인 것만 센다. */
     int countCounted(long userId, LocalDateTime fromInclusive, LocalDateTime toExclusive) {
