@@ -2,16 +2,23 @@ package com.ubnori.admin;
 
 import com.ubnori.admin.dto.AdminReportDetail;
 import com.ubnori.admin.dto.AdminReportSummary;
+import com.ubnori.admin.dto.ResolveReportRequest;
 import com.ubnori.global.response.ApiResponse;
 import com.ubnori.global.response.PageResponse;
 import com.ubnori.moderation.ReportStatus;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +34,7 @@ public class AdminReportController {
     static final int MAX_PAGE = 100_000;
 
     private final AdminReportService service;
+    private final AdminSanctionService sanctions;
 
     @Operation(
             summary = "신고 목록",
@@ -49,5 +57,23 @@ public class AdminReportController {
     @GetMapping("/{id}")
     public ApiResponse<AdminReportDetail> detail(@PathVariable Long id) {
         return ApiResponse.ok(service.detail(id));
+    }
+
+    @Operation(
+            summary = "신고 처리",
+            description =
+                    "SUSPEND(정지)·RESET_NICKNAME(임시 닉네임으로 변경)·DISMISS(기각). 이미 처리한 신고, 관리자를 정지·변경하려는 요청은 409다.")
+    @PostMapping("/{id}/resolve")
+    public ApiResponse<AdminReportDetail> resolve(
+            @PathVariable Long id,
+            @Valid @RequestBody ResolveReportRequest body,
+            @AuthenticationPrincipal Jwt jwt,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                sanctions.resolve(
+                        Long.valueOf(jwt.getSubject()),
+                        id,
+                        body.action(),
+                        request.getRemoteAddr()));
     }
 }
