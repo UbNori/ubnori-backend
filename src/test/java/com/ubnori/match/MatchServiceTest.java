@@ -171,6 +171,25 @@ class MatchServiceTest {
     }
 
     @Test
+    void 줄에_남은_정지_회원은_짝짓지_않고_상대만_원래_자리로_되돌린다() {
+        User suspended = fixtures.member("s", schoolA, 1000);
+        User other = fixtures.member("o", schoolB, 1000);
+        stand(suspended);
+        Waiter waiting = stand(other);
+        // 정지가 커밋되는 순간과 겹쳐, 리스너가 정리한 뒤에 줄에 들어온 경우
+        jdbc.update(
+                "UPDATE users SET account_status = 'SUSPENDED' WHERE id = ?", suspended.getId());
+
+        int created = service().matchOnce();
+
+        assertThat(created).isZero();
+        assertThat(found()).isEmpty();
+        assertThat(activeGames.find(other.getId())).isEmpty();
+        assertThat(queue.find(suspended.getId())).isEmpty();
+        assertThat(queue.waiters(10)).containsExactly(waiting);
+    }
+
+    @Test
     void 빠른_대전으로_만든_판은_QUICK이다() {
         User a = fixtures.member("a", schoolA, 1000);
         User b = fixtures.member("b", schoolB, 1000);
