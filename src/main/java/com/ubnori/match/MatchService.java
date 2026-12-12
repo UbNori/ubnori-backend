@@ -6,13 +6,17 @@ import com.ubnori.game.state.GameSession;
 import com.ubnori.game.state.GameSessionService;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.university.MascotRepository;
+import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -81,6 +85,9 @@ public class MatchService {
         }
         GameStarter.Started started;
         try {
+            if (releaseInactive(a, b)) {
+                return false;
+            }
             started = starter.start(List.of(a.userId(), b.userId()), GameMode.QUICK);
         } catch (RuntimeException e) {
             log.warn("판을 만들지 못해 두 사람을 줄에 되돌린다: {}, {}", a.userId(), b.userId(), e);
@@ -91,6 +98,26 @@ public class MatchService {
         }
         finishPair(a, b);
         starter.announce(started);
+        return true;
+    }
+
+    /**
+     * 확정한 두 사람 가운데 지금 ACTIVE가 아닌 사람이 있으면 판을 만들지 않고, 그 사람은 버리고 상대만 줄에 되돌린다. 정지가 커밋되는 순간과 겹치면 정지한 회원이
+     * 줄에 남을 수 있어({@link SuspensionListener}의 정리보다 늦게 들어온 경우), 판을 만들기 직전에 DB에서 다시 확인한다.
+     *
+     * @return 버린 사람이 있으면 true
+     */
+    private boolean releaseInactive(Waiter a, Waiter b) {
+        Set<Long> active =
+                users.findAllById(List.of(a.userId(), b.userId())).stream()
+                        .filter(user -> user.getAccountStatus() == AccountStatus.ACTIVE)
+                        .map(User::getId)
+                        .collect(Collectors.toSet());
+        if (active.size() == 2) {
+            return false;
+        }
+        queue.clearPending(a.userId(), b.userId());
+        Stream.of(a, b).filter(waiter -> active.contains(waiter.userId())).forEach(queue::restore);
         return true;
     }
 
