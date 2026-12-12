@@ -53,6 +53,11 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false, length = 30)
     private AccountStatus accountStatus;
 
+    /** 정지하기 전의 상태. 정지 중일 때만 있다. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private AccountStatus statusBeforeSuspension;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role;
@@ -104,6 +109,36 @@ public class User extends BaseTimeEntity {
     public void applyRatedGame(int mmrDelta) {
         this.mmr += mmrDelta;
         this.ratedGames += 1;
+    }
+
+    /**
+     * 정지한다. 해제할 때 돌려놓도록 지금 상태를 남긴다. 회원 행을 잠근 트랜잭션에서만 부른다.
+     *
+     * @return 이미 정지돼 있어 아무것도 바꾸지 않았으면 false
+     */
+    public boolean suspend() {
+        if (accountStatus == AccountStatus.SUSPENDED) {
+            return false;
+        }
+        this.statusBeforeSuspension = accountStatus;
+        this.accountStatus = AccountStatus.SUSPENDED;
+        return true;
+    }
+
+    /** 정지를 푼다. 남긴 상태가 없으면(DB에서 직접 정지한 회원) 학교가 있을 때만 ACTIVE로 본다. */
+    public void unsuspend() {
+        if (accountStatus != AccountStatus.SUSPENDED) {
+            throw new IllegalStateException("정지된 회원이 아닙니다: " + accountStatus);
+        }
+        AccountStatus fallback =
+                university != null ? AccountStatus.ACTIVE : AccountStatus.PENDING_VERIFICATION;
+        this.accountStatus = statusBeforeSuspension != null ? statusBeforeSuspension : fallback;
+        this.statusBeforeSuspension = null;
+    }
+
+    /** 관리자가 부적절한 닉네임을 바꾼다. */
+    public void resetNickname(String nickname) {
+        this.nickname = nickname;
     }
 
     private void requireUnderReview() {
