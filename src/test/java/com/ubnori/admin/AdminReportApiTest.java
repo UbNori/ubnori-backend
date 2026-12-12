@@ -17,6 +17,7 @@ import com.ubnori.university.University;
 import com.ubnori.university.UniversityRepository;
 import com.ubnori.verification.VerificationTestSupport.Member;
 import jakarta.persistence.EntityManager;
+import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -81,8 +82,17 @@ class AdminReportApiTest {
                         ReportReason.CHEATING,
                         null);
         // 저장 순서와 상관없이 만든 시각으로 정렬되는지 보려고 시각을 벌린다
-        changeDirectly("UPDATE report SET created_at = '2026-12-01 10:00:00' WHERE id = ?", second);
-        changeDirectly("UPDATE report SET created_at = '2026-12-02 10:00:00' WHERE id = ?", first);
+        createdAt(second, LocalDateTime.of(2026, 12, 1, 10, 0));
+        createdAt(first, LocalDateTime.of(2026, 12, 2, 10, 0));
+    }
+
+    /** JPQL로 넣는다. raw SQL은 jdbc.time_zone 변환을 거치지 않아 JVM 시간대에 따라 읽는 값이 달라진다. */
+    private void createdAt(long id, LocalDateTime at) {
+        em.createQuery("update Report r set r.createdAt = :at where r.id = :id")
+                .setParameter("at", at)
+                .setParameter("id", id)
+                .executeUpdate();
+        em.clear();
     }
 
     private Member active(String prefix) throws Exception {
