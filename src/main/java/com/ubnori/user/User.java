@@ -117,6 +117,9 @@ public class User extends BaseTimeEntity {
      * @return 이미 정지돼 있어 아무것도 바꾸지 않았으면 false
      */
     public boolean suspend() {
+        if (accountStatus == AccountStatus.WITHDRAWN) {
+            throw new IllegalStateException("탈퇴한 회원은 정지할 수 없습니다.");
+        }
         if (accountStatus == AccountStatus.SUSPENDED) {
             return false;
         }
@@ -138,6 +141,9 @@ public class User extends BaseTimeEntity {
 
     /** 관리자가 부적절한 닉네임을 바꾼다. */
     public void resetNickname(String nickname) {
+        if (accountStatus == AccountStatus.WITHDRAWN) {
+            throw new IllegalStateException("탈퇴한 회원의 닉네임은 바꿀 수 없습니다.");
+        }
         this.nickname = nickname;
     }
 

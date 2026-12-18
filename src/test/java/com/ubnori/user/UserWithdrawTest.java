@@ -78,6 +78,18 @@ class UserWithdrawTest {
     }
 
     @Test
+    void 탈퇴한_회원은_정지하거나_닉네임을_바꿀_수_없다() {
+        User user = savedUser(5L);
+        user.withdraw();
+
+        assertThatThrownBy(user::suspend).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> user.resetNickname("이용자123456"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(user.getAccountStatus()).isEqualTo(AccountStatus.WITHDRAWN);
+        assertThat(user.getNickname()).isEqualTo("탈퇴한 회원 5");
+    }
+
+    @Test
     void 저장되지_않은_회원은_탈퇴할_수_없다() {
         User user = User.builder().email("a@example.com").nickname("임시").build();
 

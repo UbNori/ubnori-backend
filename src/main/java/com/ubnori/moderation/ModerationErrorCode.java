@@ -12,6 +12,8 @@ public enum ModerationErrorCode implements ErrorCode {
     /** 다른 관리자가 먼저 처리했거나 이미 처리된 신고. */
     REPORT_ALREADY_HANDLED(HttpStatus.CONFLICT, "이미 처리된 신고입니다."),
     CANNOT_SANCTION_ADMIN(HttpStatus.CONFLICT, "관리자는 제재할 수 없습니다."),
+    /** 신고된 뒤 대상이 탈퇴했다. 정지·닉네임 변경은 할 수 없고, 신고는 기각으로 닫는다. */
+    TARGET_WITHDRAWN(HttpStatus.CONFLICT, "탈퇴한 회원은 제재할 수 없습니다. 신고는 기각으로 닫아 주세요."),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
     USER_NOT_SUSPENDED(HttpStatus.CONFLICT, "정지된 회원이 아닙니다.");
 

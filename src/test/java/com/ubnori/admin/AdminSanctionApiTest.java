@@ -223,6 +223,27 @@ class AdminSanctionApiTest {
     }
 
     @Test
+    void 탈퇴한_대상은_정지도_닉네임_변경도_할_수_없지만_신고는_기각할_수_있다() throws Exception {
+        changeDirectly(
+                "UPDATE users SET account_status = 'WITHDRAWN', nickname = ? WHERE id = ?",
+                "탈퇴한 회원 " + target.id(),
+                target.id());
+
+        for (String action : List.of("SUSPEND", "RESET_NICKNAME")) {
+            resolve(admin, reportId, action)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("TARGET_WITHDRAWN"));
+        }
+
+        assertThat(user(target))
+                .containsEntry("account_status", "WITHDRAWN")
+                .containsEntry("nickname", "탈퇴한 회원 " + target.id());
+        assertThat(reportRow(reportId)).containsEntry("status", "OPEN");
+        assertThat(suspendedEvents()).isZero();
+        resolve(admin, reportId, "DISMISS").andExpect(status().isOk());
+    }
+
+    @Test
     void 이미_정지된_대상의_신고는_끝내기만_한다() throws Exception {
         resolve(admin, reportId, "SUSPEND").andExpect(status().isOk());
         long again = report(target, "판-2");
