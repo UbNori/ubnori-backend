@@ -33,19 +33,20 @@
 ## 데이터
 - 새 테이블은 없다. `AccountStatus`에 `WITHDRAWN`을 더한다(열은 문자열이라 마이그레이션이 필요 없다).
 - 탈퇴하면 `users` 행은 이렇게 된다.
-  - `email` = `withdrawn-{id}@withdrawn.invalid` (유일 제약 때문에 값은 남기되 원래 이메일은 지운다)
-  - `password_hash` = null, `nickname` = `탈퇴한회원{id}`, `university_id`·`academic_status`·`status_before_suspension` = null
+  - `email` = `withdrawn:{id}` (유일 제약 때문에 값은 남기되 원래 이메일은 지운다. `@`가 없어 가입 형식 검사를 통과하지 못하므로 다른 회원의 가입과 겹칠 수 없다)
+  - `password_hash` = null, `nickname` = `탈퇴한 회원 {id}` (가입 닉네임 규칙에 공백이 없어 겹칠 수 없다), `university_id`·`academic_status`·`status_before_suspension` = null
   - `account_status` = `WITHDRAWN`. `role`, `mmr`, `rated_games`는 그대로(랭킹은 `ACTIVE`만 올려 저절로 빠진다).
 - `verification_document`: 아직 안 지운 파일은 `purge_at`을 지금으로 당기고 `sha256`을 비운다. 신청 행은 심사 이력으로 남긴다.
 - 대전 기록(`game_player`의 저장 당시 학교 포함), 신고, 약관 동의 기록, 감사 로그는 그대로 둔다.
 - 심사 대기(`SUBMITTED`) 신청이 있으면 `REJECTED`(사유 `OTHER`, 설명 `회원 탈퇴`)로 닫는다. 두면 관리자 목록에 탈퇴한 사람이 남고, 승인하려 하면 상태 때문에 실패한다.
 
 ## API
-`POST /api/auth/withdraw` `{password}` → 204, 응답에 로그인 쿠키 삭제를 함께 싣는다. (본문이 필요해 `DELETE`를 쓰지 않는다.)
+`POST /api/auth/withdraw` `{password}` → 200(`ApiResponse.ok()`, 로그아웃과 같은 모양), 응답에 로그인 쿠키 삭제를 함께 싣는다. (본문이 필요해 `DELETE`를 쓰지 않는다.)
 - 접근: 로그인한 회원이면 된다(정지·탈퇴 상태 제외). 학적 인증 전·심사 중·반려 회원도 탈퇴할 수 있다.
 - 오류
   - 400: 비밀번호 비어 있음
-  - 401 `INVALID_CREDENTIALS`: 비밀번호 틀림
+  - 400 `WITHDRAW_PASSWORD_MISMATCH`: 비밀번호 틀림. 프런트가 401을 로그인 만료로 읽고 재발급을 시도하므로 401을 쓰지 않고, 로그인 오류 문구와 섞이지 않게 새 코드를 쓴다.
+  - 401 `UNAUTHORIZED`: 이미 탈퇴한 계정(동시에 두 번 눌렀을 때 뒤의 요청)
   - 409 `WITHDRAW_ADMIN_NOT_ALLOWED`: 관리자(감사 로그가 참조하고 2단계 인증이 걸려 있다)
   - 409 `WITHDRAW_GAME_IN_PROGRESS`: 진행 중인 판이 있다(상대가 판을 잃는 일을 막는다. 끝난 뒤 다시 한다)
 - 정지된 회원은 로그인이 막혀 이 API를 부를 수 없다. 개인정보 삭제 요청은 문의로 받는다.
@@ -67,8 +68,8 @@
 
 ## 확인할 것
 - 탈퇴 직후 이전 접근 토큰이 401, 재발급이 `INVALID_REFRESH_TOKEN`, 같은 이메일·비밀번호 로그인이 `INVALID_CREDENTIALS`.
-- 같은 이메일로 다시 가입할 수 있고, 닉네임이 겹치지 않는다.
-- 상대의 지난 판 목록에 `탈퇴한회원{id}`로 나오고 판은 그대로 열린다. 개인 랭킹에서 빠진다.
+- 같은 이메일로 다시 가입할 수 있고, 탈퇴한 회원의 이메일·닉네임은 가입 형식 검사를 통과하지 못해 새 가입과 겹치지 않는다.
+- 상대의 지난 판 목록에 `탈퇴한 회원 {id}`로 나오고 판은 그대로 열린다. 개인 랭킹에서 빠진다.
 - 증명서 파일이 S3에서 사라지고 `purged_at`이 찍힌다. S3 삭제가 실패해도 탈퇴는 성공하고 다음 배치가 지운다.
 - 대기열에 있던 회원이 탈퇴하면 짝지어지지 않고 방이 없어진다.
 - 관리자·진행 중인 판이 있는 회원·잘못된 비밀번호는 거절되고 아무것도 바뀌지 않는다.
