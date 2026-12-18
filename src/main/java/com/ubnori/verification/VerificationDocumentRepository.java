@@ -20,6 +20,9 @@ public interface VerificationDocumentRepository extends JpaRepository<Verificati
 
     List<VerificationDocument> findByVerificationRequestIdOrderByIdAsc(Long verificationRequestId);
 
+    /** 회원이 낸 모든 증명서. 탈퇴할 때 잊게 한다. */
+    List<VerificationDocument> findByVerificationRequestUserId(Long userId);
+
     /** 신청에 속한 문서. 다른 신청의 문서 번호로 열람하는 것을 막는 데 쓴다. */
     Optional<VerificationDocument> findByIdAndVerificationRequestId(
             Long id, Long verificationRequestId);

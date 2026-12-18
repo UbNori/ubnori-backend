@@ -52,8 +52,10 @@ public class SecurityConfig {
         "/api/universities", "/api/universities/*/symbol", "/ws"
     };
 
-    /** 인증을 받는 과정에서 필요한 API. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
-    private static final String[] ONBOARDING_PATHS = {"/api/verifications/**", "/api/consents/**"};
+    /** 인증을 받는 과정에서 필요한 API와 탈퇴. 정지된 계정만 아니면 로그인한 모두가 쓸 수 있다. */
+    private static final String[] ONBOARDING_PATHS = {
+        "/api/verifications/**", "/api/consents/**", "/api/auth/withdraw"
+    };
 
     private final AccountAuthenticationConverter accountAuthenticationConverter;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;

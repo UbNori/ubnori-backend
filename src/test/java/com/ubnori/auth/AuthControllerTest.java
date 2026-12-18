@@ -52,6 +52,7 @@ class AuthControllerTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean AuthService authService;
+    @MockitoBean WithdrawalService withdrawalService;
 
     @MockitoBean UserRepository userRepository;
     @MockitoBean AdminTotpRepository adminTotpRepository;
