@@ -125,6 +125,10 @@ public class AuthService {
                         .findById(session.userId())
                         .orElseThrow(
                                 () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+        // 탈퇴한 회원은 다른 기기에 남은 Refresh 토큰으로도 들어오지 못한다(토큰을 회원별로 모아 지울 수 없어 여기서 막는다).
+        if (user.getAccountStatus() == AccountStatus.WITHDRAWN) {
+            throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        }
         if (user.getAccountStatus() == AccountStatus.SUSPENDED) {
             throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
         }

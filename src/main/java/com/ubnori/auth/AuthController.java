@@ -5,6 +5,7 @@ import com.ubnori.auth.dto.AuthResult;
 import com.ubnori.auth.dto.LoginRequest;
 import com.ubnori.auth.dto.SignupRequest;
 import com.ubnori.auth.dto.SignupResponse;
+import com.ubnori.auth.dto.WithdrawRequest;
 import com.ubnori.auth.token.RefreshTokenCookies;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.response.ApiResponse;
@@ -16,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final WithdrawalService withdrawalService;
     private final RefreshTokenCookies refreshTokenCookies;
 
     @Operation(summary = "이메일 회원가입", description = "가입 직후 계정 상태는 PENDING_VERIFICATION(학적 인증 전)이다.")
@@ -78,6 +82,22 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
             @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {
+        authService.logout(refreshToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())
+                .body(ApiResponse.ok());
+    }
+
+    @Operation(
+            summary = "회원 탈퇴",
+            description =
+                    "비밀번호를 다시 입력해 탈퇴한다. 개인정보는 그 자리에서 지워지고 되돌릴 수 없다. 관리자(409)와 진행 중인 판이 있는 회원(409)은 탈퇴할 수 없다.")
+    @PostMapping("/withdraw")
+    public ResponseEntity<ApiResponse<Void>> withdraw(
+            @AuthenticationPrincipal Jwt jwt,
+            @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken,
+            @Valid @RequestBody WithdrawRequest request) {
+        withdrawalService.withdraw(Long.parseLong(jwt.getSubject()), request.password());
         authService.logout(refreshToken);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())

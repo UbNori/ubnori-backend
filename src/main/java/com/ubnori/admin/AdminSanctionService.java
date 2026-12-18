@@ -116,6 +116,9 @@ public class AdminSanctionService {
         if (target.getRole() == Role.ADMIN) {
             throw new BusinessException(ModerationErrorCode.CANNOT_SANCTION_ADMIN);
         }
+        if (target.getAccountStatus() == AccountStatus.WITHDRAWN) {
+            throw new BusinessException(ModerationErrorCode.TARGET_WITHDRAWN);
+        }
         return target;
     }
 

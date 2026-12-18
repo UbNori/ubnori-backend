@@ -3,6 +3,7 @@ package com.ubnori.global.security;
 import com.ubnori.auth.mfa.AdminTotpRepository;
 import com.ubnori.auth.token.JwtService;
 import com.ubnori.user.AccountAuthInfo;
+import com.ubnori.user.AccountStatus;
 import com.ubnori.user.Role;
 import com.ubnori.user.UserRepository;
 import java.util.ArrayList;
@@ -41,6 +42,10 @@ public class AccountAuthenticationConverter
                 userRepository
                         .findAuthInfoById(userId(jwt))
                         .orElseThrow(() -> invalidToken("존재하지 않는 회원입니다."));
+        // 탈퇴한 회원은 행만 남아 있을 뿐 없는 회원과 같다. 탈퇴 전에 받은 토큰이 만료될 때까지 통하지 않게 요청마다 막는다.
+        if (info.getAccountStatus() == AccountStatus.WITHDRAWN) {
+            throw invalidToken("탈퇴한 회원입니다.");
+        }
         List<GrantedAuthority> authorities = new ArrayList<>();
         authorities.add(new SimpleGrantedAuthority(AccountAuthorities.role(info.getRole())));
         authorities.add(

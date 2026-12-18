@@ -16,6 +16,9 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
     @EntityGraph(attributePaths = "university")
     Optional<VerificationRequest> findFirstByUserIdOrderByIdDesc(Long userId);
 
+    /** 회원의 해당 상태 신청. 심사 대기(SUBMITTED)는 회원당 하나뿐이다. */
+    Optional<VerificationRequest> findByUserIdAndStatus(Long userId, VerificationStatus status);
+
     /** 상태별 신청 목록. 신청자와 학교를 함께 읽어(목록 한 번에) 항목마다 따로 조회하지 않는다. 정렬은 Pageable로 정한다. */
     @EntityGraph(attributePaths = {"user", "university"})
     Page<VerificationRequest> findByStatus(VerificationStatus status, Pageable pageable);

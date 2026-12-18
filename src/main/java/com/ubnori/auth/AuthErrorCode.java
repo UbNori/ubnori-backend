@@ -12,7 +12,11 @@ public enum AuthErrorCode implements ErrorCode {
     /** 학적 인증을 마치지 않은 계정(인증 전·심사 중·반려)이 인증 후에만 쓸 수 있는 기능을 부를 때. 프런트는 이 코드로 인증 화면으로 안내한다. */
     VERIFICATION_REQUIRED(HttpStatus.FORBIDDEN, "학적 인증을 완료한 뒤 이용할 수 있습니다."),
     /** 없거나, 만료됐거나, 이미 사용한 Refresh 토큰. 원인을 구분해 알려주지 않는다. */
-    INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "로그인이 만료되었습니다. 다시 로그인해 주세요.");
+    INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "로그인이 만료되었습니다. 다시 로그인해 주세요."),
+    /** 401이 아니다: 프런트는 401을 로그인 만료로 읽고 재발급을 시도한다. */
+    WITHDRAW_PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호가 올바르지 않습니다."),
+    WITHDRAW_ADMIN_NOT_ALLOWED(HttpStatus.CONFLICT, "관리자 계정은 탈퇴할 수 없습니다."),
+    WITHDRAW_GAME_IN_PROGRESS(HttpStatus.CONFLICT, "진행 중인 판이 끝난 뒤에 탈퇴할 수 있습니다.");
 
     private final HttpStatus status;
     private final String message;
