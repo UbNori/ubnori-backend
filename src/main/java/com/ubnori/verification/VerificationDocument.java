@@ -61,6 +61,17 @@ public class VerificationDocument extends BaseTimeEntity {
         this.purgeAt = at;
     }
 
+    /**
+     * 회원이 탈퇴해 이 문서를 더 보관하지 않는다. 해시를 지우고, 아직 지우지 않은 파일이면 파기 시각을 지금으로 당겨 파기 배치가 바로 집게 한다. 이미 지운 문서의
+     * 파기 시각은 그대로 둔다.
+     */
+    public void forget(LocalDateTime now) {
+        this.sha256 = null;
+        if (purgedAt == null) {
+            this.purgeAt = now;
+        }
+    }
+
     /** 원본 파일을 지웠다고 기록한다. 키·해시·파기 예정 시각은 남긴다(중복 증명서 탐지에 쓴다). */
     public void markPurged(LocalDateTime at) {
         this.purgedAt = at;

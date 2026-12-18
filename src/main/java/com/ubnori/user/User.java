@@ -141,6 +141,27 @@ public class User extends BaseTimeEntity {
         this.nickname = nickname;
     }
 
+    /**
+     * 탈퇴한다. 알아볼 수 있는 정보(이메일·비밀번호·닉네임·학교·학적 상태)를 지우고 WITHDRAWN이 된다. 행은 남는다: 대전 기록·신고·감사 로그가 참조한다.
+     * 이메일과 닉네임은 유일 제약 때문에 값이 필요한데, 가입 형식(이메일의 @, 닉네임의 공백 없음)으로는 만들 수 없는 값이라 새 가입과 겹치지 않는다. 회원 행을 잠근
+     * 트랜잭션에서만 부른다.
+     */
+    public void withdraw() {
+        if (id == null) {
+            throw new IllegalStateException("저장되지 않은 회원은 탈퇴할 수 없습니다.");
+        }
+        if (accountStatus == AccountStatus.WITHDRAWN) {
+            throw new IllegalStateException("이미 탈퇴한 회원입니다.");
+        }
+        this.email = "withdrawn:" + id;
+        this.nickname = "탈퇴한 회원 " + id;
+        this.passwordHash = null;
+        this.university = null;
+        this.academicStatus = null;
+        this.statusBeforeSuspension = null;
+        this.accountStatus = AccountStatus.WITHDRAWN;
+    }
+
     private void requireUnderReview() {
         if (accountStatus != AccountStatus.UNDER_REVIEW) {
             throw new IllegalStateException("심사 중인 회원이 아닙니다: " + accountStatus);
