@@ -83,14 +83,26 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 | POST | `/api/auth/login` | 이메일 로그인. Access 토큰은 본문, Refresh 토큰은 쿠키로 받는다 |
 | POST | `/api/auth/refresh` | Refresh 쿠키로 새 Access·Refresh 토큰을 받는다. 새로고침 후 로그인 상태 복원에도 쓴다 |
 | POST | `/api/auth/logout` | Refresh 토큰을 폐기하고 쿠키를 지운다 |
+| POST | `/api/auth/withdraw` | 회원 탈퇴. 본문 `{password}`로 비밀번호를 다시 확인한다. 로그인한 회원이면 된다(아래 "회원 탈퇴") |
 
-위 네 개만 로그인 없이 부를 수 있고, 나머지 API는 `Authorization: Bearer <Access 토큰>`이 필요하다.
+위 네 개(가입·로그인·재발급·로그아웃)만 로그인 없이 부를 수 있고, 나머지 API는 `Authorization: Bearer <Access 토큰>`이 필요하다.
 
 - 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 저장·비교한다.
 - 비밀번호: 영문과 숫자를 포함한 8~64자 (영문·숫자·특수문자만). BCrypt로 해시해 저장하며 원문은 저장하거나 로그에 남기지 않는다.
 - 닉네임: 한글·영문·숫자·`_` 2~12자. 이메일과 닉네임은 중복될 수 없다 (`409 EMAIL_ALREADY_EXISTS`, `409 NICKNAME_ALREADY_EXISTS`).
 - 로그인 실패는 이메일이 없든 비밀번호가 틀리든 같은 `401 INVALID_CREDENTIALS`로 응답해 가입 여부를 알 수 없게 한다. 정지된 계정은 `403 ACCOUNT_SUSPENDED`.
 - 학적 인증 전 계정(`PENDING_VERIFICATION` 등)도 로그인할 수 있다. 무엇을 쓸 수 있는지는 아래 "접근 제어"로 정해진다.
+
+### 회원 탈퇴
+
+탈퇴는 **즉시** 적용되고 되돌릴 수 없다. 회원 행은 지우지 않고 익명화한다(대전 기록·신고·감사 로그가 `users`를 참조하고, 상대의 지난 판이 깨지면 안 된다).
+
+- 지워지는 것: 이메일(`withdrawn:{id}`), 비밀번호 해시, 닉네임(`탈퇴한 회원 {id}`), 학교·학적 상태. 상태는 `WITHDRAWN`. 이메일에는 `@`, 닉네임에는 공백이 있어 가입 형식 검사를 통과할 수 없으므로 새 가입과 겹치지 않는다.
+- 증명서: 탈퇴 직후 S3에서 지운다. 지우지 못하면 탈퇴는 그대로 두고 다음 파기 배치(매일 새벽 4시)가 이어서 지운다. 파일 해시도 지운다. 심사 대기 신청은 `REJECTED`(사유 `OTHER`, 설명 `회원 탈퇴`)로 닫는다.
+- 남는 것: 대전 기록(상대에게는 `탈퇴한 회원 {id}`로 보인다), 학교 점수, 신고, 약관 동의 기록, 감사 로그, 심사 이력. 개인 랭킹에서는 `ACTIVE`가 아니라서 저절로 빠진다.
+- 탈퇴한 계정: 받아 둔 Access 토큰은 `401 UNAUTHORIZED`, 다른 기기의 Refresh 토큰은 `401 INVALID_REFRESH_TOKEN`, 같은 이메일·비밀번호 로그인은 `401 INVALID_CREDENTIALS`. 같은 이메일로 새로 가입할 수 있고 새 계정으로 본다.
+- 거절: `400 WITHDRAW_PASSWORD_MISMATCH`(비밀번호 틀림. 401이 아니라 프런트가 로그인 만료로 읽지 않는다), `409 WITHDRAW_ADMIN_NOT_ALLOWED`(관리자), `409 WITHDRAW_GAME_IN_PROGRESS`(진행 중인 판). 정지된 회원은 접근 규칙이 먼저 막아 `403 ACCOUNT_SUSPENDED`다.
+- 커밋 뒤에는 빠른 대전 대기열과 열어 둔 친선전 방도 정리한다(정지와 같은 방식).
 
 ### 토큰
 
@@ -113,7 +125,7 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 | 경로 | 허용 | 거부될 때 |
 | --- | --- | --- |
 | `/api/auth/signup`, `login`, `refresh`, `logout` (POST), 문서, 헬스체크 | 누구나 | - |
-| `/api/verifications/**` (학적 인증 신청·조회), `/api/consents/**` (약관 동의) | 정지되지 않은 로그인 회원. 인증 전·심사 중·반려 상태도 포함 | 정지: `ACCOUNT_SUSPENDED` |
+| `/api/verifications/**` (학적 인증 신청·조회), `/api/consents/**` (약관 동의), `/api/auth/withdraw` (탈퇴) | 정지되지 않은 로그인 회원. 인증 전·심사 중·반려 상태도 포함 | 정지: `ACCOUNT_SUSPENDED` |
 | `/api/admin/**` | **ACTIVE 상태의 관리자(ADMIN)** | 일반 회원·미인증 관리자: `FORBIDDEN`, 정지: `ACCOUNT_SUSPENDED` |
 | **그 밖의 모든 `/api/**`** (게임, 매칭, 랭킹 등) | **학적 인증을 마친(ACTIVE) 회원** | 인증 전: `VERIFICATION_REQUIRED`, 정지: `ACCOUNT_SUSPENDED` |
 
