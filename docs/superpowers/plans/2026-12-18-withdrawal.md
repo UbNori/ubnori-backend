@@ -116,8 +116,7 @@
 ### Task 4: 탈퇴한 뒤 정리 (대기열·방·증명서 파일)
 
 **Files:**
-- Modify: `src/main/java/com/ubnori/match/SuspensionListener.java`
-- Create: `src/main/java/com/ubnori/verification/WithdrawalPurgeListener.java`
+- Modify: `src/main/java/com/ubnori/match/SuspensionListener.java`, `src/main/java/com/ubnori/auth/WithdrawalService.java`
 - Test: `src/test/java/com/ubnori/match/SuspensionListenerTest.java` (추가), `src/test/java/com/ubnori/verification/WithdrawalPurgeIntegrationTest.java`
 
 **Interfaces:**
@@ -126,18 +125,19 @@
   ```java
   // SuspensionListener: 이름은 그대로 두고 두 번째 이벤트도 받는다 (대기열·친선전 방 정리를 정지 때와 같은 private 메서드로)
   @TransactionalEventListener(phase = AFTER_COMMIT) void on(UserWithdrawnEvent event)
-  // WithdrawalPurgeListener (verification, package-private @Component)
-  @TransactionalEventListener(phase = AFTER_COMMIT) void on(UserWithdrawnEvent event) // purgeDue(Times.now()), RuntimeException은 삼키고 경고 로그
+  // WithdrawalService.withdraw: 메서드 전체의 @Transactional을 걷고, 본 처리만 TransactionTemplate으로 묶은 뒤
+  // 커밋이 끝나면 purger.purgeDue(Times.now())를 부른다(RuntimeException은 삼키고 경고 로그).
   ```
+  (처음 계획은 파기를 AFTER_COMMIT 리스너에 두는 것이었으나, 그 자리에서는 파기 배치의 트랜잭션이 이미 끝난 트랜잭션에 합쳐져 행 잠금이 실패해 서비스로 옮겼다. Ruling은 장부에 있다.)
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다.**
   - `SuspensionListenerTest`: `탈퇴하면_대기열에서_빠지고_열어_둔_방이_없어진다` — 기존 정지 테스트를 본떠 `listener.on(new UserWithdrawnEvent(id))`.
-  - `WithdrawalPurgeIntegrationTest`(`DocumentPurgerTest`처럼 `@SpringBootTest` + `@MockitoSpyBean S3Client`, 트랜잭션 없이): 
-    - `탈퇴하면_증명서_파일이_S3에서_지워진다`: S3Mock에 실제로 올린 파일(`upload`)로 신청을 만들고 `POST /api/auth/withdraw` → `purged_at`이 찍히고 `s3.deleteObject`가 그 키로 불림.
-    - `S3_삭제가_실패해도_탈퇴는_성공하고_파일은_다음_배치가_지운다`: `doThrow`로 첫 삭제 실패 → 탈퇴 200, `purged_at` null·`purge_at` 지금 이전, 스파이를 풀고 `purger.purgeDue(Times.now())` → `purged_at` 찍힘.
+  - `WithdrawalPurgeIntegrationTest`(`DocumentPurgerTest`처럼 `@SpringBootTest` + `@MockitoSpyBean S3Client`, 트랜잭션 없이):
+    - `탈퇴하면_증명서_파일이_S3에서_바로_지워진다`: S3Mock에 실제로 올린 파일로 신청을 만들고 `POST /api/auth/withdraw` → S3에서 사라지고 `purged_at`이 찍힘.
+    - `S3_삭제가_실패해도_탈퇴는_성공하고_파일은_다음_배치가_지운다`: 삭제를 실패시킨 채 탈퇴 200, `purged_at` null, 스파이를 풀고 `purger.purgeDue(Times.now())` → 파일이 사라지고 `purged_at` 찍힘.
 - [ ] **Step 2: 실패를 확인한다.** `./gradlew test --tests '*SuspensionListenerTest' --tests '*WithdrawalPurgeIntegrationTest'` → 새 테스트 FAIL.
 - [ ] **Step 3: 구현한다.** 시그니처대로. 정지 때처럼 정리 실패는 경고만 남기고 탈퇴는 유지한다.
-- [ ] **Step 4: 통과를 확인한다.** 같은 명령 → PASS.
+- [ ] **Step 4: 통과를 확인한다.** 같은 명령 → PASS. 정지 정리 테스트(`*SuspensionCleanupIntegrationTest`)도 통과해야 한다.
 - [ ] **Step 5: 커밋.** `git add -A && git commit -m "feat: 탈퇴 뒤 대기열·방·증명서 파일 정리 (#74)"`
 
 ### Task 5: 문서와 전체 확인

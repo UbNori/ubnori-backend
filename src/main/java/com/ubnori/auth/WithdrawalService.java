@@ -9,6 +9,7 @@ import com.ubnori.user.Role;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import com.ubnori.user.UserWithdrawnEvent;
+import com.ubnori.verification.DocumentPurger;
 import com.ubnori.verification.RejectReason;
 import com.ubnori.verification.VerificationDocumentRepository;
 import com.ubnori.verification.VerificationRequestRepository;
@@ -20,9 +21,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/** 회원 탈퇴. 회원 행을 잠그고 한 트랜잭션에서 비밀번호를 확인한 뒤 개인정보를 익명화한다. 대기열·방 정리와 증명서 파일 파기는 커밋 뒤에 이벤트를 받는 쪽이 맡는다. */
+/**
+ * 회원 탈퇴. 회원 행을 잠그고 한 트랜잭션에서 비밀번호를 확인한 뒤 개인정보를 익명화한다. 대기열·방 정리는 커밋 뒤에 이벤트를 받는 쪽이 맡고, 증명서 파일은 커밋이 끝난
+ * 뒤 이 서비스가 바로 지운다.
+ *
+ * <p>파기를 커밋 뒤 이벤트 리스너에서 하지 않는 이유: 그 자리에서는 이미 끝난 트랜잭션에 새 트랜잭션이 합쳐져 파기 배치의 행 잠금이 실패한다. 그래서 이 메서드 전체에는
+ * 트랜잭션을 걸지 않고, 본 처리만 {@link TransactionTemplate}으로 묶는다.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -39,9 +46,15 @@ public class WithdrawalService {
     private final VerificationRequestRepository requests;
     private final VerificationDocumentRepository documents;
     private final ApplicationEventPublisher events;
+    private final DocumentPurger purger;
+    private final TransactionTemplate transactionTemplate;
 
-    @Transactional
     public void withdraw(long userId, String password) {
+        transactionTemplate.executeWithoutResult(status -> anonymize(userId, password));
+        purgeDocuments(userId);
+    }
+
+    private void anonymize(long userId, String password) {
         User user =
                 users.findByIdForUpdate(userId)
                         .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
@@ -67,6 +80,15 @@ public class WithdrawalService {
         user.withdraw();
         events.publishEvent(new UserWithdrawnEvent(userId));
         log.info("회원 탈퇴 userId={}", userId);
+    }
+
+    /** 파일 삭제가 실패해도 탈퇴는 그대로다. 파기 시각이 이미 지금으로 당겨져 있어 다음 정해진 배치가 이어서 지운다. */
+    private void purgeDocuments(long userId) {
+        try {
+            purger.purgeDue(Times.now());
+        } catch (RuntimeException e) {
+            log.warn("탈퇴한 회원의 증명서를 바로 지우지 못했습니다. 다음 파기 배치가 이어서 지웁니다. userId={}", userId, e);
+        }
     }
 
     private boolean passwordMatches(User user, String password) {

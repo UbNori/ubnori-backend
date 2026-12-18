@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.user.UserSuspendedEvent;
+import com.ubnori.user.UserWithdrawnEvent;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -65,6 +66,18 @@ class SuspensionListenerTest {
 
         listener.on(new UserSuspendedEvent(HOST));
 
+        assertThat(rooms.findByHost(HOST)).isEmpty();
+    }
+
+    @Test
+    void 탈퇴하면_대기열에서_빠지고_열어_둔_방이_없어진다() {
+        queueUp(QUEUED);
+        openRoom(HOST);
+
+        listener.on(new UserWithdrawnEvent(QUEUED));
+        listener.on(new UserWithdrawnEvent(HOST));
+
+        assertThat(queue.find(QUEUED)).isEmpty();
         assertThat(rooms.findByHost(HOST)).isEmpty();
     }
 
