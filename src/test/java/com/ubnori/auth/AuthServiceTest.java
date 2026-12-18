@@ -302,6 +302,18 @@ class AuthServiceTest {
         verify(jwtService, never()).issueAccessToken(any(), anyBoolean());
     }
 
+    @Test
+    void 탈퇴한_계정은_재발급할_수_없다() {
+        when(refreshTokenStore.consumeSession("old-refresh"))
+                .thenReturn(Optional.of(new RefreshSession(7L, null)));
+        when(userRepository.findById(7L))
+                .thenReturn(Optional.of(storedUser("password1", AccountStatus.WITHDRAWN)));
+
+        assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
+                .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        verify(jwtService, never()).issueAccessToken(any(), anyBoolean());
+    }
+
     // ---- 관리자 2단계 인증 표시 ----
 
     private User storedAdmin() {

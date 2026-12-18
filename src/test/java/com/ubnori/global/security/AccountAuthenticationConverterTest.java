@@ -90,6 +90,18 @@ class AccountAuthenticationConverterTest {
     }
 
     @Test
+    void 탈퇴한_회원의_토큰은_없는_회원처럼_거부한다() {
+        when(userRepository.findAuthInfoById(7L))
+                .thenReturn(Optional.of(new Info(Role.USER, AccountStatus.WITHDRAWN)));
+
+        assertThatThrownBy(
+                        () ->
+                                new AccountAuthenticationConverter(userRepository, totpRepository)
+                                        .convert(jwt("7", "USER")))
+                .isInstanceOf(InvalidBearerTokenException.class);
+    }
+
+    @Test
     void 회원_번호가_숫자가_아니면_거부한다() {
         assertThatThrownBy(
                         () ->
