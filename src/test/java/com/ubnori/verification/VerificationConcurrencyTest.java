@@ -5,6 +5,7 @@ import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.jayway.jsonpath.JsonPath;
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.university.University;
 import com.ubnori.university.UniversityRepository;
@@ -133,5 +134,79 @@ class VerificationConcurrencyTest {
                 jdbc.queryForObject(
                         "SELECT account_status FROM users WHERE id = ?", String.class, userId);
         assertThat(account).isEqualTo("UNDER_REVIEW");
+    }
+
+    @Test
+    void 동시에_두_번_변경을_신청해도_한_건만_저장된다() throws Exception {
+        University university =
+                universityRepository.save(
+                        University.builder()
+                                .name("변경동시성대학교")
+                                .shortName("변동시")
+                                .primaryColor("#14213D")
+                                .active(true)
+                                .build());
+        universityId = university.getId();
+        Member member = signupAndLogin(mvc, "변동");
+        userId = member.id();
+        jdbc.update(
+                "UPDATE users SET account_status = 'ACTIVE', university_id = ?,"
+                        + " academic_status = 'ENROLLED' WHERE id = ?",
+                universityId,
+                userId);
+        String body =
+                "{\"universityId\":%d,\"academicStatus\":\"ON_LEAVE\",\"documentKeys\":[\"%s\"]}"
+                        .formatted(
+                                universityId,
+                                upload(
+                                        mvc,
+                                        member,
+                                        "application/pdf",
+                                        "휴학".getBytes(StandardCharsets.UTF_8)));
+
+        int attempts = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(attempts);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> results = new ArrayList<>();
+        for (int i = 0; i < attempts; i++) {
+            results.add(
+                    pool.submit(
+                            () -> {
+                                start.await();
+                                var response =
+                                        mvc.perform(
+                                                        post("/api/verifications")
+                                                                .header(
+                                                                        HttpHeaders.AUTHORIZATION,
+                                                                        "Bearer "
+                                                                                + member
+                                                                                        .accessToken())
+                                                                .contentType(
+                                                                        MediaType.APPLICATION_JSON)
+                                                                .content(body))
+                                                .andReturn()
+                                                .getResponse();
+                                return response.getStatus() == 201
+                                        ? "201"
+                                        : JsonPath.read(
+                                                response.getContentAsString(), "$.error.code");
+                            }));
+        }
+        start.countDown();
+        List<String> outcomes = new ArrayList<>();
+        for (Future<String> result : results) {
+            outcomes.add(result.get());
+        }
+        pool.shutdown();
+
+        assertThat(outcomes.stream().filter("201"::equals)).hasSize(1);
+        assertThat(outcomes.stream().filter("VERIFICATION_IN_REVIEW"::equals))
+                .hasSize(attempts - 1);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM verification_request WHERE user_id = ?",
+                                Integer.class,
+                                userId))
+                .isEqualTo(1);
     }
 }

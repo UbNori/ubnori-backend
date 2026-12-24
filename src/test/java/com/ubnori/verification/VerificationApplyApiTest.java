@@ -228,7 +228,7 @@ class VerificationApplyApiTest {
     }
 
     @Test
-    void 이미_인증을_마친_회원은_신청할_수_없다() throws Exception {
+    void 학교_없이_ACTIVE인_회원은_신청할_수_없다() throws Exception {
         Member member = signupAndLogin(mvc, "완료");
         String key = upload(mvc, member, "application/pdf", PDF);
         changeDirectly("UPDATE users SET account_status = 'ACTIVE' WHERE id = ?", member.id());

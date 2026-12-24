@@ -8,6 +8,8 @@ public enum VerificationErrorCode implements ErrorCode {
     VERIFICATION_IN_REVIEW(HttpStatus.CONFLICT, "이미 학적 인증을 신청해 심사 중입니다."),
     ALREADY_VERIFIED(HttpStatus.CONFLICT, "이미 학적 인증을 마쳤습니다."),
     /** 없거나 참여하지 않는 학교. */
+    UNIVERSITY_CHANGE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "학교는 바꿀 수 없습니다. 지금 학교의 증명서를 올려 주세요."),
+    SAME_ACADEMIC_STATUS(HttpStatus.BAD_REQUEST, "지금 학적 상태와 같습니다."),
     INVALID_UNIVERSITY(HttpStatus.BAD_REQUEST, "선택한 학교를 찾을 수 없습니다."),
     /** 증명서 파일을 쓸 수 없다(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 메시지로 내려간다. */
     INVALID_DOCUMENT(HttpStatus.BAD_REQUEST, "증명서 파일을 확인할 수 없습니다."),

@@ -28,8 +28,9 @@ public class VerificationController {
     @Operation(
             summary = "학적 인증 신청",
             description =
-                    "학교, 학적 상태(재학·휴학·졸업), 업로드한 증명서 파일 키(1~3개)로 신청한다. 인증 전이거나 반려된 회원만 할 수 있고(반려 후에는 새로"
-                            + " 올려 다시 신청), 성공하면 계정이 심사 중(UNDER_REVIEW)이 된다.")
+                    "학교, 학적 상태(재학·휴학·졸업), 업로드한 증명서 파일 키(1~3개)로 신청한다. 인증 전이거나 반려된 회원이 신청하면 계정이 심사"
+                            + " 중(UNDER_REVIEW)이 된다(반려 후에는 새로 올려 다시 신청). 인증을 마친 회원은 학적 상태 변경을 신청할 수"
+                            + " 있다: 학교는 지금 학교여야 하고, 상태는 지금과 달라야 하며, 계정은 ACTIVE를 유지한다.")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<VerificationStatusResponse> apply(
