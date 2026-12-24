@@ -4,6 +4,7 @@ import com.ubnori.admin.dto.AdminVerificationDetail;
 import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.global.time.Times;
+import com.ubnori.user.AcademicStatus;
 import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
@@ -16,6 +17,7 @@ import com.ubnori.verification.VerificationRequest;
 import com.ubnori.verification.VerificationRequestRepository;
 import com.ubnori.verification.VerificationReviewedEvent;
 import com.ubnori.verification.VerificationStatus;
+import com.ubnori.verification.VerificationType;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +39,7 @@ public class AdminReviewService {
     private final ApplicationEventPublisher events;
     private final DuplicateDocumentFinder duplicateFinder;
 
-    /** 승인한다. 신청한 학교·학적 상태가 회원 정보로 확정되고 계정이 ACTIVE가 된다. */
+    /** 승인한다. 최초 인증은 신청한 학교·학적 상태가 확정되고 계정이 ACTIVE가 된다. 변경 신청은 학적 상태만 바뀐다. */
     @Transactional
     public AdminVerificationDetail approve(Long adminId, Long requestId, String ipAddress) {
         Review review = lockForReview(requestId);
@@ -45,21 +47,30 @@ public class AdminReviewService {
         User admin = userRepository.getReferenceById(adminId);
 
         review.request().approve(admin, now);
-        review.applicant()
-                .approveVerification(
-                        review.request().getUniversity(), review.request().getAcademicStatus());
+        String detail = "승인";
+        AcademicStatus requested = review.request().getAcademicStatus();
+        if (review.request().getType() == VerificationType.STATUS_CHANGE) {
+            detail +=
+                    ": "
+                            + review.applicant().getAcademicStatus().label()
+                            + " → "
+                            + requested.label();
+            review.applicant().changeAcademicStatus(requested);
+        } else {
+            review.applicant().approveVerification(review.request().getUniversity(), requested);
+        }
         return finish(
                 review,
                 now,
                 AuditAction.APPROVE_VERIFICATION,
                 adminId,
-                "승인",
+                detail,
                 ipAddress,
                 VerificationStatus.APPROVED,
                 null);
     }
 
-    /** 반려한다. 사유 코드와 메모가 신청에 남고 계정이 REJECTED가 되어 신청자는 다시 신청할 수 있다. */
+    /** 반려한다. 사유 코드와 메모가 신청에 남고 신청자는 다시 신청할 수 있다. 최초 인증은 계정이 REJECTED가 되고, 변경 신청은 회원 정보를 바꾸지 않는다. */
     @Transactional
     public AdminVerificationDetail reject(
             Long adminId, Long requestId, RejectReason reason, String memo, String ipAddress) {
@@ -68,7 +79,9 @@ public class AdminReviewService {
         User admin = userRepository.getReferenceById(adminId);
 
         review.request().reject(admin, reason, memo == null ? null : memo.strip(), now);
-        review.applicant().rejectVerification();
+        if (review.request().getType() == VerificationType.INITIAL) {
+            review.applicant().rejectVerification();
+        }
         return finish(
                 review,
                 now,
@@ -104,7 +117,12 @@ public class AdminReviewService {
                                 () ->
                                         new BusinessException(
                                                 CommonErrorCode.NOT_FOUND, "신청자를 찾을 수 없습니다."));
-        if (applicant.getAccountStatus() != AccountStatus.UNDER_REVIEW) {
+        // 최초 인증은 심사 중인 회원, 변경 신청은 인증을 마친 회원의 것만 처리한다.
+        AccountStatus required =
+                request.getType() == VerificationType.STATUS_CHANGE
+                        ? AccountStatus.ACTIVE
+                        : AccountStatus.UNDER_REVIEW;
+        if (applicant.getAccountStatus() != required) {
             throw new BusinessException(VerificationErrorCode.APPLICANT_NOT_UNDER_REVIEW);
         }
         return new Review(request, applicant);

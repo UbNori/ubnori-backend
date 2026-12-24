@@ -105,6 +105,14 @@ public class User extends BaseTimeEntity {
         this.accountStatus = AccountStatus.REJECTED;
     }
 
+    /** 승인된 변경 신청대로 학적 상태만 바꾼다. 학교와 계정 상태는 그대로다. 인증을 마친(ACTIVE) 회원만 가능하다. */
+    public void changeAcademicStatus(AcademicStatus academicStatus) {
+        if (accountStatus != AccountStatus.ACTIVE) {
+            throw new IllegalStateException("학적 상태를 바꿀 수 없는 상태입니다: " + accountStatus);
+        }
+        this.academicStatus = academicStatus;
+    }
+
     /** 빠른 대전 한 판을 점수에 반영한다. 회원 행을 잠근 트랜잭션에서만 부른다. */
     public void applyRatedGame(int mmrDelta) {
         this.mmr += mmrDelta;

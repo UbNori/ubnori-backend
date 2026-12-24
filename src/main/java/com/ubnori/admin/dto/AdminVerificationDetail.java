@@ -7,6 +7,7 @@ import com.ubnori.verification.RejectReason;
 import com.ubnori.verification.VerificationDocument;
 import com.ubnori.verification.VerificationRequest;
 import com.ubnori.verification.VerificationStatus;
+import com.ubnori.verification.VerificationType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Map;
 public record AdminVerificationDetail(
         Long id,
         VerificationStatus status,
+        VerificationType type,
         AcademicStatus academicStatus,
         University university,
         Applicant applicant,
@@ -31,7 +33,13 @@ public record AdminVerificationDetail(
     public record University(Long id, String name) {}
 
     /** 신청자. accountStatus는 지금 계정 상태(신청 당시가 아님). */
-    public record Applicant(Long id, String nickname, String email, AccountStatus accountStatus) {}
+    /** academicStatus는 지금 회원의 학적 상태다(변경 신청이면 무엇에서 무엇으로 바꾸는지 보인다). 최초 인증 전이면 null. */
+    public record Applicant(
+            Long id,
+            String nickname,
+            String email,
+            AccountStatus accountStatus,
+            AcademicStatus academicStatus) {}
 
     /**
      * @param contentType 파일 키의 확장자로 알아낸 종류(application/pdf, image/jpeg, image/png)
@@ -71,13 +79,15 @@ public record AdminVerificationDetail(
         return new AdminVerificationDetail(
                 request.getId(),
                 request.getStatus(),
+                request.getType(),
                 request.getAcademicStatus(),
                 new University(request.getUniversity().getId(), request.getUniversity().getName()),
                 new Applicant(
                         request.getUser().getId(),
                         request.getUser().getNickname(),
                         request.getUser().getEmail(),
-                        request.getUser().getAccountStatus()),
+                        request.getUser().getAccountStatus(),
+                        request.getUser().getAcademicStatus()),
                 Times.toInstant(request.getCreatedAt()),
                 Times.toInstant(request.getReviewedAt()),
                 request.getReviewedBy() == null ? null : request.getReviewedBy().getNickname(),
