@@ -8,6 +8,7 @@ import com.ubnori.user.AcademicStatus;
 import com.ubnori.user.User;
 import com.ubnori.verification.RejectReason;
 import com.ubnori.verification.VerificationRequest;
+import com.ubnori.verification.VerificationType;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -103,5 +104,48 @@ class VerificationResultMailComposerTest {
     void 아직_처리되지_않은_신청에는_결과_메일을_만들_수_없다() {
         assertThatThrownBy(() -> composer.compose(request()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private VerificationRequest changeRequest() {
+        return VerificationRequest.builder()
+                .user(applicant)
+                .university(university)
+                .academicStatus(AcademicStatus.ON_LEAVE)
+                .type(VerificationType.STATUS_CHANGE)
+                .build();
+    }
+
+    @Test
+    void 변경_승인_메일은_바뀐_상태와_마이페이지_링크를_담는다() {
+        VerificationRequest request = changeRequest();
+        request.approve(admin, LocalDateTime.now());
+
+        MailMessage mail = composer.compose(request);
+
+        assertThat(mail.to()).isEqualTo("applicant@example.com");
+        assertThat(mail.subject()).isEqualTo("[윱놀이] 학적 상태 변경이 승인되었어요");
+        assertThat(mail.body())
+                .contains("윷꾼님")
+                .contains("휴학")
+                .contains("https://ubnori.example/me")
+                .doesNotContain("/lobby")
+                .doesNotContain("{{");
+    }
+
+    @Test
+    void 변경_반려_메일은_사유와_마이페이지_링크를_담는다() {
+        VerificationRequest request = changeRequest();
+        request.reject(admin, RejectReason.UNREADABLE, "흐릿해요", LocalDateTime.now());
+
+        MailMessage mail = composer.compose(request);
+
+        assertThat(mail.subject()).isEqualTo("[윱놀이] 학적 상태 변경이 반려되었어요");
+        assertThat(mail.body())
+                .contains(VerificationResultMailComposer.describe(RejectReason.UNREADABLE))
+                .contains("관리자 안내: 흐릿해요")
+                .contains("기존 학적 상태는 그대로")
+                .contains("https://ubnori.example/me")
+                .doesNotContain("/onboarding")
+                .doesNotContain("{{");
     }
 }
