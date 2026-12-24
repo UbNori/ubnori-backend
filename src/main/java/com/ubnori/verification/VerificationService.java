@@ -6,8 +6,6 @@ import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.university.University;
 import com.ubnori.university.UniversityRepository;
-import com.ubnori.user.AccountAuthInfo;
-import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import com.ubnori.verification.VerificationFileInspector.InspectedFile;
@@ -34,21 +32,38 @@ public class VerificationService {
     private final TransactionTemplate transactionTemplate;
 
     /**
-     * 학적 인증을 신청한다. 인증 전이거나 반려된 회원만 할 수 있고(반려 후 재제출은 새 신청이 된다), 신청하면 계정이 심사 중(UNDER_REVIEW)이 된다.
+     * 학적 인증을 신청한다. 반려 후 재제출은 새 신청이 된다.
+     *
+     * <ul>
+     *   <li>인증 전이거나 반려된 회원: 최초 인증. 신청하면 계정이 심사 중(UNDER_REVIEW)이 된다.
+     *   <li>인증을 마친(ACTIVE) 회원: 학적 상태 변경. 계정은 ACTIVE를 유지한다. 학교는 바꿀 수 없다.
+     * </ul>
      *
      * <p>순서가 중요하다. S3에서 파일을 확인하고 해시를 계산하는 일은 느릴 수 있어 <b>트랜잭션 밖</b>에서 먼저 하고, 트랜잭션 안에서는 회원 행을 잠근 뒤
      * 상태를 다시 확인하고 저장만 한다. 그러면 S3가 느려도 DB 잠금이 길어지지 않고, 버튼을 두 번 눌러 동시에 들어와도 한 건만 저장된다.
      */
     public VerificationStatusResponse apply(Long userId, VerificationApplyRequest request) {
         // 곧 실패할 요청이면 S3를 읽기 전에 알린다. 잠그지 않은 확인이라 정확한 판단은 아래 트랜잭션 안에서 다시 한다.
-        requireCanApply(currentStatus(userId));
+        VerificationType expected =
+                transactionTemplate.execute(
+                        status ->
+                                requireCanApply(
+                                        userRepository
+                                                .findById(userId)
+                                                .orElseThrow(
+                                                        () ->
+                                                                new BusinessException(
+                                                                        CommonErrorCode
+                                                                                .UNAUTHORIZED)),
+                                        request));
         // 증명서를 받기 전에 필수 약관 동의를 먼저 확인한다(동의 없이 개인정보를 받지 않는다).
         consentService.requireAllAgreed(userId);
 
         University university =
                 universityRepository
                         .findById(request.universityId())
-                        .filter(University::isActive)
+                        // 비활성 학교라도 그 학교 회원의 상태 변경(졸업 등)은 받는다.
+                        .filter(u -> expected == VerificationType.STATUS_CHANGE || u.isActive())
                         .orElseThrow(
                                 () ->
                                         new BusinessException(
@@ -70,11 +85,13 @@ public class VerificationService {
         }
     }
 
-    /** 내 학적 인증 현황: 계정 상태와 가장 최근 신청(반려 사유 포함). */
+    /** 내 학적 인증 현황: 계정 상태, 지금 인증된 학교·학적 상태, 가장 최근 신청(반려 사유 포함). */
     @Transactional(readOnly = true)
     public VerificationStatusResponse myStatus(Long userId) {
         return VerificationStatusResponse.of(
-                currentStatus(userId),
+                userRepository
+                        .findById(userId)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED)),
                 requestRepository.findFirstByUserIdOrderByIdDesc(userId).orElse(null));
     }
 
@@ -87,7 +104,7 @@ public class VerificationService {
                 userRepository
                         .findByIdForUpdate(userId)
                         .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
-        requireCanApply(user.getAccountStatus());
+        VerificationType type = requireCanApply(user, request);
 
         if (documentRepository.existsByS3KeyIn(files.stream().map(InspectedFile::key).toList())) {
             throw new BusinessException(
@@ -100,6 +117,7 @@ public class VerificationService {
                                 .user(user)
                                 .university(university)
                                 .academicStatus(request.academicStatus())
+                                .type(type)
                                 .build());
         files.forEach(
                 file ->
@@ -109,26 +127,43 @@ public class VerificationService {
                                         .s3Key(file.key())
                                         .sha256(file.sha256())
                                         .build()));
-        user.submitVerification();
+        // 변경 신청은 심사하는 동안에도 게임을 할 수 있어야 하므로 계정 상태를 바꾸지 않는다.
+        if (type == VerificationType.INITIAL) {
+            user.submitVerification();
+        }
         // 유일 제약 위반을 이 트랜잭션 안에서 바로 드러내기 위해 저장을 마친다.
         requestRepository.flush();
-        return VerificationStatusResponse.of(user.getAccountStatus(), saved);
+        return VerificationStatusResponse.of(user, saved);
     }
 
-    private AccountStatus currentStatus(Long userId) {
-        return userRepository
-                .findAuthInfoById(userId)
-                .map(AccountAuthInfo::getAccountStatus)
-                .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
-    }
-
-    private static void requireCanApply(AccountStatus status) {
-        switch (status) {
-            case PENDING_VERIFICATION, REJECTED -> {}
+    /** 지금 이 회원이 신청할 수 있는지 확인하고, 신청의 종류를 돌려준다. */
+    private VerificationType requireCanApply(User user, VerificationApplyRequest request) {
+        return switch (user.getAccountStatus()) {
+            case PENDING_VERIFICATION, REJECTED -> VerificationType.INITIAL;
             case UNDER_REVIEW ->
                     throw new BusinessException(VerificationErrorCode.VERIFICATION_IN_REVIEW);
-            case ACTIVE -> throw new BusinessException(VerificationErrorCode.ALREADY_VERIFIED);
+            case ACTIVE -> requireCanChangeStatus(user, request);
             case SUSPENDED -> throw new BusinessException(AuthErrorCode.ACCOUNT_SUSPENDED);
+            case WITHDRAWN -> throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+        };
+    }
+
+    private VerificationType requireCanChangeStatus(User user, VerificationApplyRequest request) {
+        // 학교 없이 ACTIVE인 계정(DB에서 직접 만든 관리자 등)은 바꿀 학적 정보가 없다.
+        if (user.getUniversity() == null) {
+            throw new BusinessException(VerificationErrorCode.ALREADY_VERIFIED);
         }
+        if (requestRepository
+                .findByUserIdAndStatus(user.getId(), VerificationStatus.SUBMITTED)
+                .isPresent()) {
+            throw new BusinessException(VerificationErrorCode.VERIFICATION_IN_REVIEW);
+        }
+        if (!user.getUniversity().getId().equals(request.universityId())) {
+            throw new BusinessException(VerificationErrorCode.UNIVERSITY_CHANGE_NOT_ALLOWED);
+        }
+        if (user.getAcademicStatus() == request.academicStatus()) {
+            throw new BusinessException(VerificationErrorCode.SAME_ACADEMIC_STATUS);
+        }
+        return VerificationType.STATUS_CHANGE;
     }
 }

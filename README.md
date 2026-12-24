@@ -52,7 +52,7 @@ PR과 main 푸시마다 GitHub Actions(`.github/workflows/ci.yml`)가 `./gradlew
 - 스키마는 `src/main/resources/db/migration/V{번호}__{설명}.sql`로만 바꾼다. **이미 적용된 파일은 수정하지 않고** 새 번호의 파일을 추가한다.
 - 서버가 시작될 때 자동으로 적용된다. JPA는 `ddl-auto: validate`라서 엔티티와 테이블이 다르면 서버가 뜨지 않는다.
 - 회원 테이블 이름은 예약어 충돌을 피하려고 `users`다.
-- 학적 인증 테이블(`verification_request`, `verification_document`, `admin_audit_log`)은 V2다. 신청은 회원당 여러 건(반려 후 재제출 시 새 신청)이고, **회원당 심사 대기(SUBMITTED) 신청은 하나**만 DB가 허용한다(`pending_user_id` 생성 열의 유일 제약, MySQL에 조건부 유일 인덱스가 없어서).
+- 학적 인증 테이블(`verification_request`, `verification_document`, `admin_audit_log`)은 V2다. 신청은 회원당 여러 건(반려 후 재제출 시 새 신청)이고, **회원당 심사 대기(SUBMITTED) 신청은 하나**만 DB가 허용한다(`pending_user_id` 생성 열의 유일 제약, MySQL에 조건부 유일 인덱스가 없어서). 신청의 종류(`request_type`: INITIAL/STATUS_CHANGE)는 V12에서 더했다.
 - 테스트는 Testcontainers로 MySQL 8.4와 Redis 7을 띄워 같은 마이그레이션과 연동을 검증한다. 첫 실행은 이미지를 받느라 오래 걸린다.
 - 로컬 DB를 처음 상태로 되돌리려면 `docker compose down -v` 후 다시 `docker compose up -d --wait`.
 
@@ -194,22 +194,25 @@ openssl rand -base64 48   # 서버용 JWT_SECRET 만들기
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| POST | `/api/verifications` | 학적 인증 신청. 정지되지 않은 로그인 회원 |
+| POST | `/api/verifications` | 학적 인증 신청, 학적 상태 변경 신청. 정지되지 않은 로그인 회원 |
 | GET | `/api/verifications/me` | 내 학적 인증 현황 |
 
 **신청** 요청 `{"universityId": 2, "academicStatus": "ENROLLED|ON_LEAVE|GRADUATED", "documentKeys": ["verifications/…pdf"]}` → `201`, 응답은 현황과 같은 형식. 흐름은 `업로드 URL 발급 → S3에 PUT → 신청` 이다.
 
-- 인증 전(`PENDING_VERIFICATION`)이거나 반려(`REJECTED`)된 회원만 신청할 수 있다. 신청하면 계정이 **`UNDER_REVIEW`** 가 된다. 반려 후 재제출은 **새 신청**이 쌓이고 지난 신청은 기록으로 남는다. 회원당 심사 대기 신청은 하나뿐이다.
+- **최초 인증**: 인증 전(`PENDING_VERIFICATION`)이거나 반려(`REJECTED`)된 회원이 신청하면 계정이 **`UNDER_REVIEW`** 가 된다. 반려 후 재제출은 **새 신청**이 쌓이고 지난 신청은 기록으로 남는다. 회원당 심사 대기 신청은 하나뿐이다.
+- **학적 상태 변경**: 인증을 마친(`ACTIVE`) 회원이 신청하면 **계정은 `ACTIVE` 그대로**라 심사하는 동안에도 게임을 할 수 있다. `universityId`는 **지금 학교**여야 하고(학교 변경은 지원하지 않는다), `academicStatus`는 지금과 달라야 한다. 학교가 비활성화돼도 그 학교 회원은 바꿀 수 있다. 약관 동의와 파일 검사는 최초 인증과 같다. 승인하면 학적 상태만 바뀌고, 반려하면 회원 정보는 바뀌지 않으며 다시 신청할 수 있다. 학교 없이 `ACTIVE`인 계정(관리자 등)은 `ALREADY_VERIFIED`.
 - 파일 키(1~3개)는 클라이언트가 보낸 값이라 서버가 다시 확인한다: **이 회원의 업로드 경로인지**, S3에 실제로 있는지, PDF·JPG·PNG에 10MB 이하인지, 이미 다른 신청에 쓴 파일이 아닌지. **해시(SHA-256)는 서버가 S3에서 파일을 읽어 계산**해 저장한다(중복 증명서 탐지용).
 - **서류 종류(재학·휴학·졸업증명서)가 학적 상태와 맞는지는 서버가 확인하지 않는다.** 파일 내용을 읽지 않기 때문이고, 관리자가 심사에서 확인해 맞지 않으면 `WRONG_DOCUMENT_TYPE`으로 반려한다.
 - 신청하는 동안 회원 행을 잠가(`SELECT … FOR UPDATE`) 버튼을 두 번 눌러도 한 건만 저장된다. S3 확인·해시 계산은 트랜잭션 **밖**에서 먼저 해서 느린 S3가 DB 잠금을 붙들지 않는다.
 
-**현황** 응답: `accountStatus`와 가장 최근 신청 `request`(`id`, `status`: SUBMITTED/APPROVED/REJECTED, `universityId`, `universityName`, `academicStatus`, `submittedAt`, `reviewedAt`, `rejectReason`, `rejectMemo`). 한 번도 신청하지 않았으면 `request`는 `null`. 시각은 UTC ISO-8601이다. 반려 사유(`rejectReason`: UNREADABLE, SCHOOL_MISMATCH, WRONG_DOCUMENT_TYPE, ISSUE_DATE_EXPIRED, SUSPECTED_FORGERY, OTHER)는 `REJECTED`일 때만 채워진다.
+**현황** 응답: `accountStatus`, 지금 인증된 학교·학적 상태 `current`(`universityId`, `universityName`, `academicStatus`; 인증 전이면 `null`. 변경 신청이 대기·반려여도 그대로이므로 화면은 이 값을 내 학교로 보여 준다), 가장 최근 신청 `request`(`id`, `type`: INITIAL/STATUS_CHANGE, `status`: SUBMITTED/APPROVED/REJECTED, `universityId`, `universityName`, `academicStatus`, `submittedAt`, `reviewedAt`, `rejectReason`, `rejectMemo`). 한 번도 신청하지 않았으면 `request`는 `null`. 시각은 UTC ISO-8601이다. 반려 사유(`rejectReason`: UNREADABLE, SCHOOL_MISMATCH, WRONG_DOCUMENT_TYPE, ISSUE_DATE_EXPIRED, SUSPECTED_FORGERY, OTHER)는 `REJECTED`일 때만 채워진다.
 
 | 에러 코드 | 상태 | 뜻 |
 | --- | --- | --- |
 | `VERIFICATION_IN_REVIEW` | 409 | 이미 심사 중 |
-| `ALREADY_VERIFIED` | 409 | 이미 인증을 마침 |
+| `ALREADY_VERIFIED` | 409 | 학교 없이 `ACTIVE`인 계정이라 바꿀 학적 정보가 없음 |
+| `UNIVERSITY_CHANGE_NOT_ALLOWED` | 400 | 변경 신청의 학교가 지금 학교와 다름 |
+| `SAME_ACADEMIC_STATUS` | 400 | 변경 신청의 학적 상태가 지금과 같음 |
 | `CONSENT_REQUIRED` | 428 | 필수 약관에 동의하지 않음(또는 문서 버전이 올라 다시 동의해야 함). 동의 화면으로 안내 |
 | `INVALID_UNIVERSITY` | 400 | 없거나 참여하지 않는 학교 |
 | `INVALID_DOCUMENT` | 400 | 쓸 수 없는 파일(남의 파일, 올리지 않음, 종류·크기 위반, 이미 쓴 파일, 중복). 사유는 `message` |
@@ -291,8 +294,8 @@ DELETE FROM admin_totp WHERE user_id = (SELECT id FROM users WHERE email = '관�
 | POST | `/api/admin/verifications/{id}/approve` | 승인 |
 | POST | `/api/admin/verifications/{id}/reject` | 반려(사유 코드 + 메모) |
 
-- 목록: `status`는 `SUBMITTED`(기본, 심사 대기)·`APPROVED`·`REJECTED`, `page`는 0부터, `size`는 1~50(기본 20). 응답 `data`는 `items`, `page`, `size`, `totalElements`, `totalPages`. 항목에는 신청 번호, 상태, 학적 상태, 학교, 신청자 번호·닉네임, 접수 시각이 있다(이메일 같은 개인정보는 상세에만).
-- 상세: 신청자(번호, 닉네임, **이메일**, 현재 계정 상태), 학교, 학적 상태, 접수·심사 시각, 심사한 관리자 닉네임, 반려 사유, **증명서 목록**(`id`, `contentType`, `uploadedAt`, `purged`, `duplicates`). 파일 키(저장 위치)는 내려가지 않는다. 파일은 문서 번호로 열람용 URL(#15)을 받아 본다. `purged`가 true면 보관 기간이 지나 파기한 파일이다.
+- 목록: `status`는 `SUBMITTED`(기본, 심사 대기)·`APPROVED`·`REJECTED`, `page`는 0부터, `size`는 1~50(기본 20). 응답 `data`는 `items`, `page`, `size`, `totalElements`, `totalPages`. 항목에는 신청 번호, 상태, 종류(`type`: INITIAL/STATUS_CHANGE), 학적 상태, 학교, 신청자 번호·닉네임, 접수 시각이 있다(이메일 같은 개인정보는 상세에만).
+- 상세: 신청자(번호, 닉네임, **이메일**, 현재 계정 상태, 현재 학적 상태), 신청 종류(`type`), 학교, 학적 상태, 접수·심사 시각, 심사한 관리자 닉네임, 반려 사유, **증명서 목록**(`id`, `contentType`, `uploadedAt`, `purged`, `duplicates`). 파일 키(저장 위치)는 내려가지 않는다. 파일은 문서 번호로 열람용 URL(#15)을 받아 본다. `purged`가 true면 보관 기간이 지나 파기한 파일이다.
 - 목록은 신청자와 학교를 한 번에 읽고(항목마다 조회하지 않는다), (상태, 접수 시각) 인덱스로 정렬 없이 읽는다.
 
 ### 관리자: 중복 증명서 경고
@@ -318,14 +321,16 @@ DELETE FROM admin_totp WHERE user_id = (SELECT id FROM users WHERE email = '관�
 
 | 처리 | 신청 | 신청자 계정 | 증명서 |
 | --- | --- | --- | --- |
-| 승인 | `APPROVED`, 심사자·심사 시각 | **`ACTIVE`**, 신청한 학교·학적 상태가 `users.university_id`·`academic_status`로 확정 | 파기 예정 = 심사 시각 + 30일 |
-| 반려 | `REJECTED`, 사유 코드·메모 | **`REJECTED`**(학교·학적 상태는 확정하지 않음). 새 신청으로 다시 신청할 수 있다 | 파기 예정 = 심사 시각 + 30일 |
+| 승인(최초) | `APPROVED`, 심사자·심사 시각 | **`ACTIVE`**, 신청한 학교·학적 상태가 `users.university_id`·`academic_status`로 확정 | 파기 예정 = 심사 시각 + 30일 |
+| 반려(최초) | `REJECTED`, 사유 코드·메모 | **`REJECTED`**(학교·학적 상태는 확정하지 않음). 새 신청으로 다시 신청할 수 있다 | 파기 예정 = 심사 시각 + 30일 |
+| 승인(학적 상태 변경) | `APPROVED`, 심사자·심사 시각 | `ACTIVE` 그대로, `users.academic_status`만 바뀜 | 파기 예정 = 심사 시각 + 30일 |
+| 반려(학적 상태 변경) | `REJECTED`, 사유 코드·메모 | 바뀌지 않음. 다시 신청할 수 있다 | 파기 예정 = 심사 시각 + 30일 |
 
 - 반려 요청: `{"reason": "...", "memo": "..."}`. `reason`은 `UNREADABLE`(판독 불가), `SCHOOL_MISMATCH`(학교 불일치), `WRONG_DOCUMENT_TYPE`(서류 종류 오류), `ISSUE_DATE_EXPIRED`(발급일 만료), `SUSPECTED_FORGERY`(위·변조 의심), `OTHER`(기타). **`OTHER`일 때 `memo`는 필수**(오류는 `memo` 칸에 붙는다), 메모는 500자 이하. 응답은 처리된 신청 상세(조회 API와 같은 형식).
 - **한 번만 처리된다.** 같은 신청을 두 관리자가 동시에 승인·반려해도 신청 행을 잠가(`SELECT … FOR UPDATE`) 먼저 잠근 쪽만 처리하고, 나머지는 **409 `VERIFICATION_ALREADY_REVIEWED`**.
-- 심사하는 사이에 신청자가 정지되는 등 계정 상태가 `UNDER_REVIEW`가 아니게 되면 승인·반려 모두 **409 `APPLICANT_NOT_UNDER_REVIEW`**(승인으로 정지를 풀어 버리지 않는다). 신청은 대기로 남는다.
-- 처리할 때마다 `admin_audit_log`에 `APPROVE_VERIFICATION` / `REJECT_VERIFICATION`을 남긴다(대상은 신청 번호, 반려는 `detail`에 사유 코드, IP 포함). 메모는 개인정보가 섞일 수 있어 감사 기록에 복사하지 않는다.
-- 처리가 끝나면 **`VerificationReviewedEvent`**(신청 번호, 신청자, 결과, 반려 사유)가 같은 트랜잭션에서 발행된다. 결과 메일(#17)은 `@TransactionalEventListener(AFTER_COMMIT)`로 받으면 커밋된 뒤에만 보낼 수 있다.
+- 심사하는 사이에 신청자가 정지되는 등 계정 상태가 맞지 않게 되면(최초 인증은 `UNDER_REVIEW`, 변경 신청은 `ACTIVE`가 아니면) 승인·반려 모두 **409 `APPLICANT_NOT_UNDER_REVIEW`**(승인으로 정지를 풀어 버리지 않는다). 신청은 대기로 남는다.
+- 처리할 때마다 `admin_audit_log`에 `APPROVE_VERIFICATION` / `REJECT_VERIFICATION`을 남긴다(대상은 신청 번호, 반려는 `detail`에 사유 코드, 학적 상태 변경 승인은 `승인: 재학 → 휴학`, IP 포함). 메모는 개인정보가 섞일 수 있어 감사 기록에 복사하지 않는다.
+- 처리가 끝나면 **`VerificationReviewedEvent`**(신청 번호, 신청자, 결과, 반려 사유)가 같은 트랜잭션에서 발행된다. 결과 메일(#17, 변경 신청은 문구가 따로 있고 링크가 `/me`)은 `@TransactionalEventListener(AFTER_COMMIT)`로 받으면 커밋된 뒤에만 보낼 수 있다.
 - 이 API는 관리자 2단계 인증(위 "관리자 2단계 인증")을 마친 로그인으로만 호출된다.
 
 ### 시각 기준

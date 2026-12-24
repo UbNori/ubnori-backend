@@ -2,6 +2,7 @@ package com.ubnori.notification;
 
 import com.ubnori.verification.RejectReason;
 import com.ubnori.verification.VerificationRequest;
+import com.ubnori.verification.VerificationType;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,9 @@ public class VerificationResultMailComposer {
     static final String APPROVED_SUBJECT = "[윱놀이] 학적 인증이 승인되었어요";
     static final String REJECTED_SUBJECT = "[윱놀이] 학적 인증이 반려되었어요";
 
+    static final String CHANGE_APPROVED_SUBJECT = "[윱놀이] 학적 상태 변경이 승인되었어요";
+    static final String CHANGE_REJECTED_SUBJECT = "[윱놀이] 학적 상태 변경이 반려되었어요";
+
     private final MailTemplates templates;
     private final MailProperties properties;
 
@@ -21,23 +25,29 @@ public class VerificationResultMailComposer {
     public MailMessage compose(VerificationRequest request) {
         String nickname = request.getUser().getNickname();
         String to = request.getUser().getEmail();
+        boolean change = request.getType() == VerificationType.STATUS_CHANGE;
         return switch (request.getStatus()) {
             case APPROVED ->
                     new MailMessage(
                             to,
-                            APPROVED_SUBJECT,
+                            change ? CHANGE_APPROVED_SUBJECT : APPROVED_SUBJECT,
                             templates.render(
-                                    "verification-approved.txt",
+                                    change
+                                            ? "verification-change-approved.txt"
+                                            : "verification-approved.txt",
                                     Map.of(
                                             "nickname", nickname,
                                             "university", request.getUniversity().getName(),
+                                            "status", request.getAcademicStatus().label(),
                                             "appUrl", properties.appUrl())));
             case REJECTED ->
                     new MailMessage(
                             to,
-                            REJECTED_SUBJECT,
+                            change ? CHANGE_REJECTED_SUBJECT : REJECTED_SUBJECT,
                             templates.render(
-                                    "verification-rejected.txt",
+                                    change
+                                            ? "verification-change-rejected.txt"
+                                            : "verification-rejected.txt",
                                     Map.of(
                                             "nickname", nickname,
                                             "reason", describe(request.getRejectReason()),

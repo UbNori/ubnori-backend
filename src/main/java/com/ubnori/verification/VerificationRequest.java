@@ -47,6 +47,10 @@ public class VerificationRequest extends BaseTimeEntity {
     private AcademicStatus academicStatus;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "request_type", nullable = false, length = 20)
+    private VerificationType type;
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private VerificationStatus status;
 
@@ -66,7 +70,12 @@ public class VerificationRequest extends BaseTimeEntity {
     private LocalDateTime reviewedAt;
 
     @Builder
-    private VerificationRequest(User user, University university, AcademicStatus academicStatus) {
+    private VerificationRequest(
+            User user,
+            University university,
+            AcademicStatus academicStatus,
+            VerificationType type) {
+        this.type = type == null ? VerificationType.INITIAL : type;
         this.user = user;
         this.university = university;
         this.academicStatus = academicStatus;
