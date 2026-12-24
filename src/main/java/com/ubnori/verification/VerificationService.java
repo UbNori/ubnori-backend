@@ -6,8 +6,6 @@ import com.ubnori.global.exception.BusinessException;
 import com.ubnori.global.exception.CommonErrorCode;
 import com.ubnori.university.University;
 import com.ubnori.university.UniversityRepository;
-import com.ubnori.user.AccountAuthInfo;
-import com.ubnori.user.AccountStatus;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
 import com.ubnori.verification.VerificationFileInspector.InspectedFile;
@@ -87,11 +85,13 @@ public class VerificationService {
         }
     }
 
-    /** 내 학적 인증 현황: 계정 상태와 가장 최근 신청(반려 사유 포함). */
+    /** 내 학적 인증 현황: 계정 상태, 지금 인증된 학교·학적 상태, 가장 최근 신청(반려 사유 포함). */
     @Transactional(readOnly = true)
     public VerificationStatusResponse myStatus(Long userId) {
         return VerificationStatusResponse.of(
-                currentStatus(userId),
+                userRepository
+                        .findById(userId)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED)),
                 requestRepository.findFirstByUserIdOrderByIdDesc(userId).orElse(null));
     }
 
@@ -133,14 +133,7 @@ public class VerificationService {
         }
         // 유일 제약 위반을 이 트랜잭션 안에서 바로 드러내기 위해 저장을 마친다.
         requestRepository.flush();
-        return VerificationStatusResponse.of(user.getAccountStatus(), saved);
-    }
-
-    private AccountStatus currentStatus(Long userId) {
-        return userRepository
-                .findAuthInfoById(userId)
-                .map(AccountAuthInfo::getAccountStatus)
-                .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
+        return VerificationStatusResponse.of(user, saved);
     }
 
     /** 지금 이 회원이 신청할 수 있는지 확인하고, 신청의 종류를 돌려준다. */

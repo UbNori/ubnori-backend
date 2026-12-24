@@ -3,6 +3,7 @@ package com.ubnori.verification;
 import static com.ubnori.verification.VerificationTestSupport.signupAndLogin;
 import static com.ubnori.verification.VerificationTestSupport.upload;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -195,5 +196,39 @@ class VerificationStatusChangeApiTest {
                                         HttpHeaders.AUTHORIZATION,
                                         "Bearer " + member.accessToken()))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void 변경_대기_중에도_현황은_지금_학교와_상태를_준다() throws Exception {
+        Member member = enrolledMember("현황");
+        apply(member, universityId, "ON_LEAVE")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.current.academicStatus").value("ENROLLED"));
+
+        me(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.current.universityId").value(universityId))
+                .andExpect(jsonPath("$.data.current.universityName").value("변경테스트대학교"))
+                .andExpect(jsonPath("$.data.current.academicStatus").value("ENROLLED"))
+                .andExpect(jsonPath("$.data.request.type").value("STATUS_CHANGE"))
+                .andExpect(jsonPath("$.data.request.academicStatus").value("ON_LEAVE"));
+    }
+
+    @Test
+    void 인증_전_회원의_current는_null이다() throws Exception {
+        Member member = signupAndLogin(mvc, "인증전");
+
+        me(member).andExpect(jsonPath("$.data.current").value(nullValue()));
+        apply(member, universityId, "ENROLLED")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.current").value(nullValue()))
+                .andExpect(jsonPath("$.data.request.type").value("INITIAL"));
+        me(member).andExpect(jsonPath("$.data.current").value(nullValue()));
+    }
+
+    private ResultActions me(Member member) throws Exception {
+        return mvc.perform(
+                get("/api/verifications/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + member.accessToken()));
     }
 }

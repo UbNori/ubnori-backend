@@ -42,7 +42,8 @@ public class VerificationController {
     @Operation(
             summary = "내 학적 인증 현황",
             description =
-                    "계정 상태와 가장 최근 신청(학교, 학적 상태, 신청·심사 시각, 반려 사유)을 준다. 한 번도 신청하지 않았으면 request가 null이다.")
+                    "계정 상태, 지금 인증된 학교·학적 상태(current, 인증 전이면 null), 가장 최근 신청(종류, 학교, 학적 상태, 신청·심사 시각,"
+                            + " 반려 사유)을 준다. 한 번도 신청하지 않았으면 request가 null이다.")
     @GetMapping("/me")
     public ApiResponse<VerificationStatusResponse> myStatus(@AuthenticationPrincipal Jwt jwt) {
         return ApiResponse.ok(verificationService.myStatus(Long.valueOf(jwt.getSubject())));

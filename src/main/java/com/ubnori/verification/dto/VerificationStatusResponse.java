@@ -3,9 +3,11 @@ package com.ubnori.verification.dto;
 import com.ubnori.global.time.Times;
 import com.ubnori.user.AcademicStatus;
 import com.ubnori.user.AccountStatus;
+import com.ubnori.user.User;
 import com.ubnori.verification.RejectReason;
 import com.ubnori.verification.VerificationRequest;
 import com.ubnori.verification.VerificationStatus;
+import com.ubnori.verification.VerificationType;
 import java.time.Instant;
 
 /**
@@ -13,11 +15,16 @@ import java.time.Instant;
  *
  * @param request 가장 최근 신청. 한 번도 신청하지 않았으면 null
  */
-public record VerificationStatusResponse(AccountStatus accountStatus, RequestInfo request) {
+public record VerificationStatusResponse(
+        AccountStatus accountStatus, CurrentInfo current, RequestInfo request) {
 
-    /** 반려 사유(rejectReason, rejectMemo)는 status가 REJECTED일 때만 채워진다. */
+    /** 지금 인증돼 있는 학교와 학적 상태. 변경 신청이 대기·반려여도 이 값은 그대로다. */
+    public record CurrentInfo(
+            Long universityId, String universityName, AcademicStatus academicStatus) {}
+
     public record RequestInfo(
             Long id,
+            VerificationType type,
             VerificationStatus status,
             Long universityId,
             String universityName,
@@ -27,22 +34,35 @@ public record VerificationStatusResponse(AccountStatus accountStatus, RequestInf
             RejectReason rejectReason,
             String rejectMemo) {}
 
-    public static VerificationStatusResponse of(
-            AccountStatus accountStatus, VerificationRequest request) {
-        if (request == null) {
-            return new VerificationStatusResponse(accountStatus, null);
-        }
+    public static VerificationStatusResponse of(User user, VerificationRequest request) {
         return new VerificationStatusResponse(
-                accountStatus,
-                new RequestInfo(
-                        request.getId(),
-                        request.getStatus(),
-                        request.getUniversity().getId(),
-                        request.getUniversity().getName(),
-                        request.getAcademicStatus(),
-                        Times.toInstant(request.getCreatedAt()),
-                        Times.toInstant(request.getReviewedAt()),
-                        request.getRejectReason(),
-                        request.getRejectMemo()));
+                user.getAccountStatus(), currentOf(user), requestOf(request));
+    }
+
+    private static CurrentInfo currentOf(User user) {
+        if (user.getUniversity() == null) {
+            return null;
+        }
+        return new CurrentInfo(
+                user.getUniversity().getId(),
+                user.getUniversity().getName(),
+                user.getAcademicStatus());
+    }
+
+    private static RequestInfo requestOf(VerificationRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new RequestInfo(
+                request.getId(),
+                request.getType(),
+                request.getStatus(),
+                request.getUniversity().getId(),
+                request.getUniversity().getName(),
+                request.getAcademicStatus(),
+                Times.toInstant(request.getCreatedAt()),
+                Times.toInstant(request.getReviewedAt()),
+                request.getRejectReason(),
+                request.getRejectMemo());
     }
 }
