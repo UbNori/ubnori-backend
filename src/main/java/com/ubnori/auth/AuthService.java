@@ -126,7 +126,7 @@ public class AuthService {
         RefreshSession session =
                 refreshTokenStore
                         .consumeSession(refreshToken)
-                        .orElseThrow(AuthService::invalidRefreshToken);
+                        .orElseThrow(RefreshRaceLostException::new);
         User user = found.orElseThrow(AuthService::invalidRefreshToken);
         // 탈퇴한 회원은 다른 기기에 남은 Refresh 토큰으로도 들어오지 못한다(토큰을 회원별로 모아 지울 수 없어 여기서 막는다).
         if (user.getAccountStatus() == AccountStatus.WITHDRAWN) {

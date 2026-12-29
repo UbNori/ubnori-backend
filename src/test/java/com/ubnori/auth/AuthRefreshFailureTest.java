@@ -8,10 +8,13 @@ import static org.mockito.Mockito.when;
 import com.ubnori.TestcontainersConfiguration;
 import com.ubnori.auth.mfa.MfaSessions;
 import com.ubnori.auth.token.JwtService;
+import com.ubnori.auth.token.RefreshTokenCookies;
 import com.ubnori.auth.token.RefreshTokenStore;
 import com.ubnori.global.exception.BusinessException;
+import com.ubnori.global.response.ApiResponse;
 import com.ubnori.user.User;
 import com.ubnori.user.UserRepository;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -24,6 +27,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -36,6 +41,7 @@ class AuthRefreshFailureTest {
     @Autowired JwtService jwtService;
     @Autowired MfaSessions mfaSessions;
     @Autowired PasswordEncoder passwordEncoder;
+    @Autowired RefreshTokenCookies refreshTokenCookies;
 
     private final UserRepository userRepository = mock(UserRepository.class);
     private AuthService service;
@@ -64,7 +70,7 @@ class AuthRefreshFailureTest {
     }
 
     @Test
-    void 같은_토큰으로_동시에_재발급하면_하나만_성공한다() throws Exception {
+    void 같은_토큰으로_동시에_재발급하면_하나만_성공하고_진_요청은_쿠키를_지우지_않는다() throws Exception {
         String token = store.issue(7L);
         // 두 요청이 모두 회원 조회까지 온 뒤에 함께 넘어가게 한다.
         CountDownLatch bothLooking = new CountDownLatch(2);
@@ -75,25 +81,28 @@ class AuthRefreshFailureTest {
                             bothLooking.await(2, TimeUnit.SECONDS);
                             return Optional.of(user);
                         });
+        AuthController controller =
+                new AuthController(service, mock(WithdrawalService.class), refreshTokenCookies);
 
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Boolean> first = pool.submit(() -> succeeds(token));
-            Future<Boolean> second = pool.submit(() -> succeeds(token));
+            Future<ResponseEntity<ApiResponse<?>>> first =
+                    pool.submit(() -> controller.refresh(token));
+            Future<ResponseEntity<ApiResponse<?>>> second =
+                    pool.submit(() -> controller.refresh(token));
+            List<ResponseEntity<ApiResponse<?>>> responses =
+                    List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
 
-            assertThat(
-                            new boolean[] {
-                                first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)
-                            })
-                    .containsExactlyInAnyOrder(true, false);
-        }
-    }
-
-    private boolean succeeds(String token) {
-        try {
-            service.refresh(token);
-            return true;
-        } catch (BusinessException e) {
-            return false;
+            assertThat(bothLooking.getCount()).isZero();
+            assertThat(responses)
+                    .extracting(response -> response.getStatusCode().value())
+                    .containsExactlyInAnyOrder(200, 401);
+            // 진 요청의 응답이 늦게 도착해도 이긴 요청의 새 쿠키를 덮지 않아야 한다.
+            assertThat(responses)
+                    .filteredOn(response -> response.getStatusCode().value() == 401)
+                    .allSatisfy(
+                            response ->
+                                    assertThat(response.getHeaders().get(HttpHeaders.SET_COOKIE))
+                                            .isNull());
         }
     }
 }

@@ -69,6 +69,10 @@ public class AuthController {
                             HttpHeaders.SET_COOKIE,
                             refreshTokenCookies.issue(result.refreshToken()).toString())
                     .body(ApiResponse.ok(result.response()));
+        } catch (RefreshRaceLostException e) {
+            // 동시에 온 다른 요청이 내려 준 새 쿠키를 지우지 않도록 Set-Cookie를 보내지 않는다.
+            return ResponseEntity.status(e.getErrorCode().status())
+                    .body(ApiResponse.fail(e.getErrorCode(), e.getMessage(), null));
         } catch (BusinessException e) {
             // 쓸 수 없는 토큰이 브라우저에 남아 계속 요청되지 않도록 쿠키를 지운다.
             return ResponseEntity.status(e.getErrorCode().status())
