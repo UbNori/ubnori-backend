@@ -42,6 +42,16 @@ class RefreshTokenStoreTest {
     }
 
     @Test
+    void 읽기만_하면_토큰이_남는다() {
+        String token = store.issue(42L);
+
+        assertThat(store.findSession(token).orElseThrow().userId()).isEqualTo(42L);
+        assertThat(store.consume(token)).contains(42L);
+        assertThat(store.findSession(token)).isEmpty();
+        assertThat(store.findSession(null)).isEmpty();
+    }
+
+    @Test
     void 토큰마다_다른_무작위_값이다() {
         assertThat(store.issue(1L)).isNotEqualTo(store.issue(1L)).hasSizeGreaterThanOrEqualTo(43);
     }

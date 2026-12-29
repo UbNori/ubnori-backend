@@ -115,16 +115,19 @@ public class AuthService {
      * 계정은 여기서 막힌다.
      */
     public AuthResult refresh(String refreshToken) {
+        // 회원 조회가 실패해도(DB 장애) 토큰이 남아 다시 시도할 수 있도록, 먼저 읽고 조회한 뒤에 지운다.
+        long userId =
+                refreshTokenStore
+                        .findSession(refreshToken)
+                        .orElseThrow(AuthService::invalidRefreshToken)
+                        .userId();
+        Optional<User> found = userRepository.findById(userId);
+        // 한 번만 쓰는 판정은 여기다. 같은 토큰으로 동시에 온 요청은 하나만 지난다.
         RefreshSession session =
                 refreshTokenStore
                         .consumeSession(refreshToken)
-                        .orElseThrow(
-                                () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
-        User user =
-                userRepository
-                        .findById(session.userId())
-                        .orElseThrow(
-                                () -> new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
+                        .orElseThrow(RefreshRaceLostException::new);
+        User user = found.orElseThrow(AuthService::invalidRefreshToken);
         // 탈퇴한 회원은 다른 기기에 남은 Refresh 토큰으로도 들어오지 못한다(토큰을 회원별로 모아 지울 수 없어 여기서 막는다).
         if (user.getAccountStatus() == AccountStatus.WITHDRAWN) {
             throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
@@ -139,6 +142,10 @@ public class AuthService {
                         ? session.mfaVerifiedAt()
                         : null;
         return issueTokens(user, mfaVerifiedAt);
+    }
+
+    private static BusinessException invalidRefreshToken() {
+        return new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
     }
 
     /** 이 기기의 Refresh 토큰을 폐기한다. 이미 만료됐거나 없는 토큰이어도 성공으로 처리한다. */

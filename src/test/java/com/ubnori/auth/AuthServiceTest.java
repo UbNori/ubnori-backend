@@ -66,6 +66,11 @@ class AuthServiceTest {
         when(refreshTokenStore.issue(eq(7L), any())).thenReturn("refresh-raw");
     }
 
+    private void stubRefreshSession(RefreshSession session) {
+        when(refreshTokenStore.findSession("old-refresh")).thenReturn(Optional.of(session));
+        when(refreshTokenStore.consumeSession("old-refresh")).thenReturn(Optional.of(session));
+    }
+
     private User storedUser(String rawPassword, AccountStatus status) {
         User user =
                 User.builder()
@@ -255,8 +260,7 @@ class AuthServiceTest {
 
     @Test
     void 재발급하면_쓴_토큰을_폐기하고_새_토큰_한_쌍을_발급한다() {
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, null)));
+        stubRefreshSession(new RefreshSession(7L, null));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
         stubTokens();
@@ -270,8 +274,8 @@ class AuthServiceTest {
 
     @Test
     void 쓸_수_없는_Refresh_토큰은_INVALID_REFRESH_TOKEN이다() {
-        when(refreshTokenStore.consumeSession("used-or-fake")).thenReturn(Optional.empty());
-        when(refreshTokenStore.consumeSession(null)).thenReturn(Optional.empty());
+        when(refreshTokenStore.findSession("used-or-fake")).thenReturn(Optional.empty());
+        when(refreshTokenStore.findSession(null)).thenReturn(Optional.empty());
 
         assertThat(catchBusiness(() -> service.refresh("used-or-fake")).getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
@@ -282,18 +286,18 @@ class AuthServiceTest {
 
     @Test
     void 토큰은_유효해도_회원이_사라졌으면_재발급하지_않는다() {
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, null)));
+        stubRefreshSession(new RefreshSession(7L, null));
         when(userRepository.findById(7L)).thenReturn(Optional.empty());
 
         assertThat(catchBusiness(() -> service.refresh("old-refresh")).getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        // 회원이 없는 토큰은 남겨 두지 않는다.
+        verify(refreshTokenStore).consumeSession("old-refresh");
     }
 
     @Test
     void 정지된_계정은_재발급할_수_없다() {
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, null)));
+        stubRefreshSession(new RefreshSession(7L, null));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.SUSPENDED)));
 
@@ -304,8 +308,7 @@ class AuthServiceTest {
 
     @Test
     void 탈퇴한_계정은_재발급할_수_없다() {
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, null)));
+        stubRefreshSession(new RefreshSession(7L, null));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.WITHDRAWN)));
 
@@ -336,8 +339,7 @@ class AuthServiceTest {
     @Test
     void 관리자의_재발급은_유효한_2단계_인증_표시를_이어받고_시각은_늘리지_않는다() {
         java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-06T00:00:00Z");
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        stubRefreshSession(new RefreshSession(7L, verifiedAt));
         when(userRepository.findById(7L)).thenReturn(Optional.of(storedAdmin()));
         when(mfaSessions.isActive(verifiedAt)).thenReturn(true);
         stubTokens();
@@ -352,8 +354,7 @@ class AuthServiceTest {
     @Test
     void 관리자의_2단계_인증_유효_시간이_지났으면_재발급에서_표시가_빠진다() {
         java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-05T00:00:00Z");
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        stubRefreshSession(new RefreshSession(7L, verifiedAt));
         when(userRepository.findById(7L)).thenReturn(Optional.of(storedAdmin()));
         when(mfaSessions.isActive(verifiedAt)).thenReturn(false);
         stubTokens();
@@ -367,8 +368,7 @@ class AuthServiceTest {
     @Test
     void 관리자가_아니면_Refresh_토큰에_표시가_있어도_인정하지_않는다() {
         java.time.Instant verifiedAt = java.time.Instant.parse("2026-11-06T00:00:00Z");
-        when(refreshTokenStore.consumeSession("old-refresh"))
-                .thenReturn(Optional.of(new RefreshSession(7L, verifiedAt)));
+        stubRefreshSession(new RefreshSession(7L, verifiedAt));
         when(userRepository.findById(7L))
                 .thenReturn(Optional.of(storedUser("password1", AccountStatus.ACTIVE)));
         stubTokens();
