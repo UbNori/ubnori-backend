@@ -62,12 +62,23 @@ public class RefreshTokenStore {
         return consumeSession(token).map(RefreshSession::userId);
     }
 
+    /** 지우지 않고 읽는다. 재발급에서 회원을 조회하는 동안 토큰을 남겨 두려는 것이고, 한 번만 쓰는 판정은 {@link #consumeSession}이 한다. */
+    public Optional<RefreshSession> findSession(String token) {
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        return parse(redis.opsForValue().get(key(token)));
+    }
+
     /** {@link #consume}와 같지만 2단계 인증 시각까지 돌려준다. */
     public Optional<RefreshSession> consumeSession(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        String value = redis.opsForValue().getAndDelete(key(token));
+        return parse(redis.opsForValue().getAndDelete(key(token)));
+    }
+
+    private static Optional<RefreshSession> parse(String value) {
         if (value == null) {
             return Optional.empty();
         }
